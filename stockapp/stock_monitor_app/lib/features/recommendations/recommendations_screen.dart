@@ -7,6 +7,7 @@ import '../../core/models/stock_snapshot.dart';
 import '../../core/providers/investment_providers.dart';
 import '../../core/providers/server_providers.dart';
 import '../../core/providers/stock_providers.dart';
+import '../../core/settings/app_settings.dart';
 import '../../core/settings/app_strings.dart';
 
 class RecommendationsScreen extends ConsumerStatefulWidget {
@@ -23,7 +24,8 @@ class _RecommendationsScreenState extends ConsumerState<RecommendationsScreen> {
   Future<void> _triggerScan() async {
     if (_scanning) return;
     final conn = ref.read(serverConnectionProvider);
-    if (conn.connected) {
+    final settings = ref.read(appSettingsProvider);
+    if (settings.useServerMode && conn.connected) {
       ref.invalidate(serverStockPoolProvider);
       await ref.read(serverStockPoolProvider.future);
       return;
@@ -100,18 +102,18 @@ class _RecommendationsScreenState extends ConsumerState<RecommendationsScreen> {
     final asyncRecs = ref.watch(todayRecommendationsProvider);
     final scanMeta = ref.watch(scanProgressProvider);
     final isRunning = scanMeta.status == ScanStatus.running || _scanning;
-    final useServer = conn.connected;
+    final settings = ref.watch(appSettingsProvider);
+    final useServer = settings.useServerMode && conn.connected;
 
     return Scaffold(
       appBar: AppBar(
         title: Text(strings.recTitle),
         actions: [
-          if (useServer)
-            IconButton(
-              icon: const Icon(Icons.local_fire_department_outlined),
-              tooltip: '涨停观察榜',
-              onPressed: () => context.push('/limitup'),
-            ),
+          IconButton(
+            icon: const Icon(Icons.local_fire_department_outlined),
+            tooltip: '涨停观察榜',
+            onPressed: () => context.push('/limitup'),
+          ),
           IconButton(
             icon: isRunning || (useServer && serverPool.isLoading)
                 ? const SizedBox(
@@ -154,10 +156,26 @@ class _RecommendationsScreenState extends ConsumerState<RecommendationsScreen> {
               ),
             )
           else
-            _ScanStatusBar(
-              scanMeta: scanMeta,
-              strings: strings,
-              isRunning: isRunning,
+            Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                ListTile(
+                  dense: true,
+                  leading: Icon(
+                    Icons.local_fire_department,
+                    color: Theme.of(context).colorScheme.primary,
+                  ),
+                  title: const Text('涨停观察榜'),
+                  subtitle: const Text('手机后台筛选，完成后才更新'),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => context.push('/limitup'),
+                ),
+                _ScanStatusBar(
+                  scanMeta: scanMeta,
+                  strings: strings,
+                  isRunning: isRunning,
+                ),
+              ],
             ),
           Expanded(
             child: useServer

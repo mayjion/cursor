@@ -21,24 +21,38 @@ def board_cfg() -> dict[str, Any]:
     return load_yaml("limitup_board.yaml")
 
 
+def _cfg_public(cfg: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "min_market_cap_yi": cfg.get("min_market_cap_yi"),
+        "watch_flow_to_mcap": cfg.get("watch_flow_to_mcap"),
+        "focus_flow_to_mcap": cfg.get("focus_flow_to_mcap"),
+        "focus_require_vol_band": cfg.get("focus_require_vol_band"),
+        "focus_vol_min": cfg.get("focus_vol_min"),
+        "focus_vol_max": cfg.get("focus_vol_max"),
+        "min_vol_ma_ratio": cfg.get("min_vol_ma_ratio"),
+        "target_ret": cfg.get("target_ret"),
+        "floor_ret": cfg.get("floor_ret"),
+        "stop_loss_ret": cfg.get("stop_loss_ret"),
+        "research_ret": cfg.get("research_ret"),
+        "entry_mode": cfg.get("entry_mode"),
+        "entry_label": cfg.get("entry_label"),
+        "entry_pullback_disc": cfg.get("entry_pullback_disc"),
+        "forward_days": cfg.get("forward_days"),
+        "max_hold_days": cfg.get("max_hold_days"),
+        "playbook": cfg.get("playbook"),
+    }
+
+
 def _empty_payload(cfg: dict[str, Any]) -> dict[str, Any]:
     return {
         "updated_at": None,
-        "cfg": {
-            "min_market_cap_yi": cfg.get("min_market_cap_yi"),
-            "watch_flow_to_mcap": cfg.get("watch_flow_to_mcap"),
-            "focus_flow_to_mcap": cfg.get("focus_flow_to_mcap"),
-            "min_vol_ma_ratio": cfg.get("min_vol_ma_ratio"),
-            "target_ret": cfg.get("target_ret"),
-            "floor_ret": cfg.get("floor_ret"),
-            "entry_mode": cfg.get("entry_mode"),
-            "forward_days": cfg.get("forward_days"),
-        },
+        "cfg": _cfg_public(cfg),
         "stats": {},
         "focus": [],
         "watch": [],
         "rejected": [],
         "disclosure": cfg.get("disclosure"),
+        "playbook": cfg.get("playbook"),
         "data_policy": "public_only",
         "disclaimer": SETTINGS.get("disclaimer"),
         "empty": True,
@@ -156,16 +170,7 @@ async def run_limitup_board(*, force: bool = True) -> dict[str, Any]:
 
     payload = {
         "updated_at": datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds"),
-        "cfg": {
-            "min_market_cap_yi": cfg.get("min_market_cap_yi"),
-            "watch_flow_to_mcap": cfg.get("watch_flow_to_mcap"),
-            "focus_flow_to_mcap": cfg.get("focus_flow_to_mcap"),
-            "min_vol_ma_ratio": cfg.get("min_vol_ma_ratio"),
-            "target_ret": cfg.get("target_ret"),
-            "floor_ret": cfg.get("floor_ret"),
-            "entry_mode": cfg.get("entry_mode"),
-            "forward_days": cfg.get("forward_days"),
-        },
+        "cfg": _cfg_public(cfg),
         "stats": {
             "candidates": len(candidates),
             "focus_n": len(focus),
@@ -177,6 +182,7 @@ async def run_limitup_board(*, force: bool = True) -> dict[str, Any]:
         "watch": watch,
         "rejected": rejected[:80],
         "disclosure": cfg.get("disclosure"),
+        "playbook": cfg.get("playbook"),
         "data_policy": "public_only",
         "disclaimer": SETTINGS.get("disclaimer"),
         "empty": not (focus or watch),

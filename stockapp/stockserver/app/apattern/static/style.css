@@ -1,0 +1,60 @@
+:root {
+  color-scheme: light;
+  --ink: #1c1917;
+  --muted: #57534e;
+  --line: #e7e5e4;
+  --paper: #fafaf9;
+  --card: #ffffff;
+  --accent: #9a3412;
+  --warn: #fff7ed;
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  font: 15px/1.55 "Noto Sans CJK SC", "Source Han Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif;
+  color: var(--ink);
+  background: var(--paper);
+}
+header, main, footer { width: min(1100px, calc(100% - 32px)); margin: 0 auto; }
+header { display: flex; justify-content: space-between; gap: 16px; align-items: center; padding: 18px 0; }
+.brand { font-weight: 700; color: var(--ink); text-decoration: none; }
+nav { display: flex; flex-wrap: wrap; gap: 12px; }
+a { color: #1d4ed8; }
+h1, h2 { font-size: 1.15rem; margin: 0 0 8px; }
+section { margin: 22px 0; }
+.grid { display: grid; grid-template-columns: 1.3fr 1fr; gap: 16px; }
+article, .banner, .warn, details {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 14px 16px;
+}
+.banner { background: #eff6ff; }
+.warn { background: var(--warn); }
+.muted, footer { color: var(--muted); }
+footer { padding: 24px 0 40px; font-size: 13px; }
+button, input { font: inherit; }
+button {
+  background: var(--accent);
+  color: white;
+  border: 0;
+  border-radius: 8px;
+  padding: 8px 12px;
+  cursor: pointer;
+}
+button.ghost { background: transparent; color: var(--ink); border: 1px solid var(--line); }
+input { border: 1px solid var(--line); border-radius: 8px; padding: 8px; }
+form { margin: 8px 0; }
+.inline, .stack { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.table-wrap { overflow-x: auto; background: var(--card); border: 1px solid var(--line); border-radius: 10px; }
+table { width: 100%; border-collapse: collapse; }
+th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); white-space: nowrap; vertical-align: top; }
+th { font-size: 13px; color: var(--muted); }
+pre { white-space: pre-wrap; font: 13px/1.5 ui-monospace, monospace; }
+.chart svg { width: 100%; height: auto; background: white; border: 1px solid var(--line); border-radius: 10px; }
+details { margin: 8px 0; }
+summary { cursor: pointer; }
+@media (max-width: 800px) {
+  .grid { grid-template-columns: 1fr; }
+  header { flex-direction: column; align-items: flex-start; }
+}

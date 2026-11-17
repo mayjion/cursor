@@ -1,0 +1,247 @@
+"""串联更新、扫描、持仓状态机和推送。任务用文件锁避免两套进程同时跑。"""
+
+from __future__ import annotations
+
+import fcntl
+import logging
+import threading
+from logging.handlers import RotatingFileHandler
+from typing import Any, Callable
+
+from app.apattern import notify, pipeline, positions, scanner, store
+from app.apattern.calendar_util import last_complete_month
+from app.apattern.config import ROOT, db_path
+from app.apattern.messages import data_message, test_message
+from app.apattern.rules import add_months
+
+log = logging.getLogger("apattern")
+_THREAD = threading.Lock()
+_STATE = {"running": False, "name": ""}
+_LOCK_FH: Any = None
+
+
+def setup_logging() -> None:
+    logger = logging.getLogger("apattern")
+    if logger.handlers:
+        return
+    logger.setLevel(logging.INFO)
+    logger.propagate = False
+    formatter = logging.Formatter("%(asctime)s %(levelname)s %(message)s")
+    path = ROOT / "data" / "logs" / "apattern.log"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    file_handler = RotatingFileHandler(path, maxBytes=2_000_000, backupCount=5, encoding="utf-8")
+    file_handler.setFormatter(formatter)
+    stream = logging.StreamHandler()
+    stream.setFormatter(formatter)
+    logger.addHandler(file_handler)
+    logger.addHandler(stream)
+
+
+def job_state() -> dict[str, Any]:
+    return {"running": _STATE["running"], "name": _STATE["name"], "progress": store.get_meta("job_progress")}
+
+
+def _acquire() -> bool:
+    global _LOCK_FH
+    if not _THREAD.acquire(blocking=False):
+        return False
+    path = db_path().parent / "apattern.lock"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    handle = open(path, "a", encoding="utf-8")
+    try:
+        fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        handle.close()
+        _THREAD.release()
+        return False
+    _LOCK_FH = handle
+    return True
+
+
+def _release() -> None:
+    global _LOCK_FH
+    if _LOCK_FH is not None:
+        fcntl.flock(_LOCK_FH.fileno(), fcntl.LOCK_UN)
+        _LOCK_FH.close()
+        _LOCK_FH = None
+    if _THREAD.locked():
+        _THREAD.release()
+
+
+def start_job(name: str, fn: Callable[[], Any]) -> bool:
+    if not _acquire():
+        return False
+
+    def wrap() -> None:
+        try:
+            _STATE["running"] = True
+            _STATE["name"] = name
+            store.set_meta("job_name", name)
+            fn()
+        except Exception as exc:  # noqa: BLE001
+            log.exception("任务失败")
+            store.set_meta("last_error", str(exc)[:400])
+        finally:
+            _STATE["running"] = False
+            _STATE["name"] = ""
+            store.set_meta("job_name", "")
+            _release()
+
+    threading.Thread(target=wrap, name=f"apattern-{name}", daemon=True).start()
+    return True
+
+
+def guarded(name: str, fn: Callable[[], Any]) -> None:
+    if not _acquire():
+        log.info("已有任务在跑，跳过 %s", name)
+        return
+    try:
+        _STATE["running"] = True
+        _STATE["name"] = name
+        store.set_meta("job_name", name)
+        fn()
+    except Exception:
+        log.exception("%s 失败", name)
+        store.set_meta("last_error", "任务失败，详见 data/logs/apattern.log")
+    finally:
+        _STATE["running"] = False
+        _STATE["name"] = ""
+        store.set_meta("job_name", "")
+        _release()
+
+
+def run_exclusive(name: str, fn: Callable[[], Any]) -> Any:
+    if not _acquire():
+        raise RuntimeError("已有任务在跑。等它结束，或不要同时开两个回填。")
+    try:
+        _STATE["running"] = True
+        _STATE["name"] = name
+        store.set_meta("job_name", name)
+        return fn()
+    finally:
+        _STATE["running"] = False
+        _STATE["name"] = ""
+        store.set_meta("job_name", "")
+        _release()
+
+
+def _months_due(complete: str, force: bool) -> list[str]:
+    if force:
+        return [complete]
+    last = store.get_meta("last_scan_month")
+    if not last:
+        return [complete]
+    if last >= complete:
+        return []
+    months: list[str] = []
+    cursor = add_months(last, 1)
+    for _ in range(24):
+        if cursor > complete:
+            break
+        months.append(cursor)
+        cursor = add_months(cursor, 1)
+    return months
+
+
+def _push(alerts: list[dict[str, Any]]) -> None:
+    if alerts:
+        notify.push(alerts)
+    notify.flush()
+
+
+def confirm_awaiting() -> list[dict[str, Any]]:
+    waiting = store.list_awaiting()
+    if not waiting:
+        return []
+    codes = list(dict.fromkeys(str(row["code"]) for row in waiting))
+    pipeline.refresh_codes(codes, daily=True)
+    alerts: list[dict[str, Any]] = []
+    for row in store.list_awaiting():
+        alert, _watch = scanner.scan_code(str(row["code"]), str(row.get("name") or row["code"]), str(row["cross_month"]), None)
+        if alert:
+            alerts.append(alert)
+    return alerts
+
+
+def scan_only(month: str = "", force: bool = False) -> dict[str, Any]:
+    store.init_db()
+    complete = month or store.get_meta("last_complete_month") or last_complete_month()
+    if store.get_meta("scan_blocked") and not force:
+        title, body = data_message(store.get_meta("scan_blocked"))
+        _push([{"kind": "data", "title": title, "body": body, "dedupe_key": f"data-block:{complete}"}])
+        return {"status": "blocked", "month": complete}
+    months = [month] if month else _months_due(complete, force)
+    alerts: list[dict[str, Any]] = []
+    source = store.get_meta("data_source") or "local"
+    for index, item in enumerate(months):
+        result = scanner.scan_market(item, source, replace_watch=index == len(months) - 1)
+        alerts.extend(result["alerts"])
+    alerts.extend(positions.mark_month(complete if not month else month))
+    _push(alerts)
+    return {"status": "ok", "month": complete, "alerts": len(alerts)}
+
+
+def run_cycle(force: bool = False) -> dict[str, Any]:
+    """定时任务。全市场下载只在新的已收盘月，或手动 force 时进行。"""
+    store.init_db()
+    alerts: list[dict[str, Any]] = []
+    auto_ok = store.get_meta("allow_auto_scan") == "1"
+    guessed = last_complete_month()
+    should_fetch_all = force or (auto_ok and bool(_months_due(guessed, False)))
+    if should_fetch_all:
+        result = pipeline.backfill()
+        complete = str(result["complete_month"])
+        if result["blocked"]:
+            title, body = data_message(str(result["blocked"]))
+            alerts.append({"kind": "data", "title": title, "body": body, "dedupe_key": f"data-block:{complete}"})
+            _push(alerts)
+            return {"status": "blocked", "month": complete, **result}
+        months = _months_due(complete, force)
+        source = str(result["source"])
+        for index, month in enumerate(months):
+            scanned = scanner.scan_market(month, source, replace_watch=index == len(months) - 1)
+            alerts.extend(scanned["alerts"])
+    else:
+        complete = store.get_meta("last_complete_month") or guessed
+        if not auto_ok and not force:
+            log.info("还没做过全市场回填，定时任务只更新持仓和待入场信号")
+        active = store.active_codes()
+        if active:
+            pipeline.refresh_codes(active, daily=True)
+            complete = store.get_meta("last_complete_month") or complete
+    alerts.extend(confirm_awaiting())
+    if complete:
+        alerts.extend(positions.mark_month(complete))
+    _push(alerts)
+    status = "ok" if (force or auto_ok) else "waiting_backfill"
+    return {"status": status, "month": complete, "alerts": len(alerts)}
+
+
+def run_backfill(limit: int = 0, codes: list[str] | None = None) -> dict[str, Any]:
+    store.init_db()
+    result = pipeline.backfill(limit=limit, codes=codes)
+    return result
+
+
+def notify_test() -> dict[str, object]:
+    store.init_db()
+    title, body = test_message()
+    return notify.push([{"kind": "test", "title": title, "body": body, "dedupe_key": f"test:{store.now_iso()}"}])
+
+
+def status_text() -> str:
+    store.init_db()
+    cover = store.coverage_counts()
+    scan = store.latest_scan() or {}
+    lines = [
+        f"股票池（上市） {cover['listed']}，月线不少于 36 根的 {cover['ready']}，K 线条数 {cover['bars']}",
+        f"数据源 {store.get_meta('data_source') or '尚未拉取'}，最近完整月 {store.get_meta('last_complete_month') or '—'}",
+        f"最近扫描月 {store.get_meta('last_scan_month') or '—'}，时间 {store.get_meta('last_scan_at') or '—'}",
+        f"自动全市场扫描 {'已允许' if store.get_meta('allow_auto_scan') == '1' else '未允许，需先无参数回填一次'}",
+        f"观察清单 {store.watch_count()}，信号 {store.count_signals()}，其中已确认 {store.count_signals('confirmed')}",
+        f"进度 {store.get_meta('job_progress') or '—'}",
+        f"拦截 {store.get_meta('scan_blocked') or '无'}",
+        f"最近错误 {store.get_meta('last_error') or '无'}",
+        f"最近扫描状态 {scan.get('status') or '—'}",
+    ]
+    return "\n".join(lines)

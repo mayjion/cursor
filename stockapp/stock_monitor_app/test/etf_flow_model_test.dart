@@ -17,7 +17,7 @@ void main() {
 
     test('invalid code still throws', () {
       expect(
-        () => EastmoneyClient.marketFromCode('899999'),
+        () => EastmoneyClient.marketFromCode('777777'),
         throwsA(isA<EastmoneyException>()),
       );
     });

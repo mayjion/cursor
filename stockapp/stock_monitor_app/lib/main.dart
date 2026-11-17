@@ -9,6 +9,7 @@ import 'app_router.dart';
 import 'core/background/foreground_scan.dart';
 import 'core/background/scan_scheduler.dart';
 import 'core/notifications/notification_service.dart';
+import 'core/providers/server_providers.dart';
 import 'core/settings/app_settings.dart';
 import 'core/settings/app_theme.dart';
 
@@ -55,6 +56,10 @@ class _StockMonitorAppState extends ConsumerState<StockMonitorApp> {
       if (prev?.notifyEnabled != next.notifyEnabled) {
         NotificationService.instance
             .scheduleCloseReminder(enabled: next.notifyEnabled);
+      }
+      if (prev?.localAutonomous != next.localAutonomous) {
+        LimitupBoardScheduler.syncFromPrefs();
+        ref.read(serverConnectionProvider.notifier).check();
       }
       if (prev?.nightScanEnabled != next.nightScanEnabled ||
           prev?.scanHour != next.scanHour ||

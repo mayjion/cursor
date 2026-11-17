@@ -1,0 +1,27 @@
+name: mm_app
+description: "析绩：A股公司近三年业绩拆解与拐点监测"
+publish_to: "none"
+version: 1.0.0+1
+
+environment:
+  sdk: ^3.11.4
+
+dependencies:
+  flutter:
+    sdk: flutter
+  cupertino_icons: ^1.0.8
+  flutter_riverpod: ^2.6.1
+  http: ^1.5.0
+  fl_chart: ^0.70.2
+  shared_preferences: ^2.5.3
+  path_provider: ^2.1.5
+  flutter_local_notifications: ^18.0.1
+  url_launcher: ^6.3.2
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true

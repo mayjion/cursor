@@ -25,6 +25,7 @@ final positionSignalEngineProvider = Provider<PositionSignalEngine>((ref) {
 });
 
 final watchlistPayloadProvider = FutureProvider<WatchlistPayload>((ref) async {
+  ref.watch(appSettingsProvider.select((s) => s.localAutonomous));
   ref.watch(serverConnectionProvider);
   ref.watch(stockServerClientProvider);
   final payload = await WatchlistRepository.fetch(ref, refresh: true);
@@ -107,9 +108,10 @@ final watchlistItemsProvider =
 });
 
 Future<void> refreshAllWatchlist(WidgetRef ref) async {
+  final settings = ref.read(appSettingsProvider);
   final conn = ref.read(serverConnectionProvider);
-  if (!conn.connected) {
-    throw WatchlistServerException('请先在设置中连接 stockserver');
+  if (!settings.localAutonomous && !conn.connected) {
+    throw WatchlistServerException('请先在设置中连接 stockserver，或打开手机端自主运行');
   }
 
   List<WatchStock> stocks;
@@ -121,7 +123,6 @@ Future<void> refreshAllWatchlist(WidgetRef ref) async {
   }
 
   final engine = ref.read(positionSignalEngineProvider);
-  final settings = ref.read(appSettingsProvider);
   final equity = stocks.where((s) => s.assetType == AssetType.stock).toList();
 
   for (var i = 0; i < equity.length; i++) {

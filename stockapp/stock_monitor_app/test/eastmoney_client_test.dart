@@ -19,9 +19,14 @@ void main() {
       expect(EastmoneyClient.isEtfCode('600519'), isFalse);
     });
 
+    test('beijing and bse codes map without throwing', () {
+      expect(EastmoneyClient.marketFromCode('899999'), 'sz');
+      expect(EastmoneyClient.marketFromCode('920000'), 'sz');
+    });
+
     test('invalid code throws', () {
       expect(
-        () => EastmoneyClient.marketFromCode('899999'),
+        () => EastmoneyClient.marketFromCode('777777'),
         throwsA(isA<EastmoneyException>()),
       );
     });

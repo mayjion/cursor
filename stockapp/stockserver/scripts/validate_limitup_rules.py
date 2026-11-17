@@ -239,7 +239,7 @@ async def fetch_klines(
     """优先新浪日K，其次百度；东财 his 作为末选。"""
     cpath = BAR_CACHE_DIR / f"{code}.json"
     cached = _cache_load(cpath)
-    if isinstance(cached, list) and len(cached) >= min(120, limit // 2):
+    if isinstance(cached, list) and len(cached) >= max(limit - 5, int(limit * 0.95)):
         return cached[-limit:]
 
     last_err: Exception | None = None
@@ -352,7 +352,7 @@ async def fetch_flows(
     """优先新浪主力净流入(r0_net)；东财 fflow 作为回退。"""
     cpath = FLOW_CACHE_DIR / f"{code}.json"
     cached = _cache_load(cpath)
-    if isinstance(cached, dict) and len(cached) >= max(40, limit // 3):
+    if isinstance(cached, dict) and len(cached) >= max(limit - 10, int(limit * 0.9)):
         return {str(k): float(v) for k, v in cached.items()}
 
     out: dict[str, float] = {}

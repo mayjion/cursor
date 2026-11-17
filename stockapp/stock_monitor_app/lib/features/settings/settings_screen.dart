@@ -296,12 +296,25 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       body: ListView(
         children: [
           ListTile(
+            title: Text(strings.localModeSection),
+            subtitle: Text(strings.localModeSubtitle),
+          ),
+          SwitchListTile(
+            title: Text(strings.localModeEnable),
+            value: settings.localAutonomous,
+            onChanged: (v) async {
+              await notifier.setLocalAutonomous(v);
+              await ref.read(serverConnectionProvider.notifier).check();
+            },
+          ),
+          const Divider(),
+          ListTile(
             title: Text(strings.serverSection),
             subtitle: Text(strings.serverSubtitle),
           ),
           SwitchListTile(
             title: Text(strings.serverEnable),
-            value: settings.serverEnabled,
+            value: settings.serverEnabled && !settings.localAutonomous,
             onChanged: (v) async {
               await notifier.setServerEnabled(v);
               await ref.read(serverConnectionProvider.notifier).check();

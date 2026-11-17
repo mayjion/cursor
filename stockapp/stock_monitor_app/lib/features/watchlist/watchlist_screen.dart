@@ -10,6 +10,7 @@ import '../../core/api/watchlist_repository.dart';
 import '../../core/providers/etf_providers.dart';
 import '../../core/providers/server_providers.dart';
 import '../../core/providers/stock_providers.dart';
+import '../../core/settings/app_settings.dart';
 import '../../core/settings/app_strings.dart';
 import '../../core/storage/etf_share_cache_storage.dart';
 import 'add_stock_sheet.dart';
@@ -187,6 +188,7 @@ class _WatchlistScreenState extends ConsumerState<WatchlistScreen>
   @override
   Widget build(BuildContext context) {
     final strings = ref.watch(appStringsProvider);
+    final settings = ref.watch(appSettingsProvider);
     final conn = ref.watch(serverConnectionProvider);
     final asyncList = ref.watch(watchlistProvider);
     final statsAsync = ref.watch(watchlistStatsProvider);
@@ -274,7 +276,7 @@ class _WatchlistScreenState extends ConsumerState<WatchlistScreen>
             ),
         ],
       ),
-      body: !conn.connected
+      body: !settings.localAutonomous && !conn.connected
           ? Center(
               child: Padding(
                 padding: const EdgeInsets.all(24),

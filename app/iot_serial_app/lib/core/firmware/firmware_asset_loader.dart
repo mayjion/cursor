@@ -14,11 +14,19 @@ class FirmwareAssetLoader {
   FirmwareAssetLoader({
     SecretKey? secretKey,
     FirmwareLocalCache? cache,
-  })  : _secretKey = secretKey ?? resolveFirmwareAesKey(),
+  })  : _providedKey = secretKey,
         _cache = cache ?? FirmwareLocalCache();
 
-  final SecretKey? _secretKey;
+  final SecretKey? _providedKey;
+  SecretKey? _resolvedKey;
   final FirmwareLocalCache _cache;
+
+  /// 延迟解析密钥，避免进入固件页时因 Release 缺 dart-define 直接崩溃（灰屏）。
+  SecretKey _requireSecretKey() {
+    final provided = _providedKey;
+    if (provided != null) return provided;
+    return _resolvedKey ??= resolveFirmwareAesKey();
+  }
 
   Future<Uint8List> loadFirmwarePlainBytes(FirmwareCatalogEntry entry) async {
     return loadFirmwarePlainBytesFromCacheOrAsset(entry);
@@ -94,7 +102,7 @@ class FirmwareAssetLoader {
     if (resolvedPath.endsWith('.bin.enc') || resolvedPath.endsWith('.enc')) {
       try {
         final decryptSw = Stopwatch()..start();
-        plain = await decryptFirmwareBytes(bytes, _secretKey!);
+        plain = await decryptFirmwareBytes(bytes, _requireSecretKey());
         otaLogPhase(
           'decrypt_ok',
           detail: 'plainBytes=${plain.length}',

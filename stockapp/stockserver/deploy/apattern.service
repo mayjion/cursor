@@ -1,0 +1,13 @@
+[Unit]
+Description=A-share monthly A-pattern monitor
+After=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=__APP_ROOT__
+ExecStart=__APP_ROOT__/scripts/run_apattern.sh serve
+Restart=on-failure
+RestartSec=8
+
+[Install]
+WantedBy=default.target

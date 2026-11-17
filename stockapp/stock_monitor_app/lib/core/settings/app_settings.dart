@@ -16,7 +16,8 @@ class AppSettingsState {
     this.scanHour = 2,
     this.scanMinute = 0,
     this.batteryGuideShown = false,
-    this.serverEnabled = true,
+    this.localAutonomous = true,
+    this.serverEnabled = false,
     this.serverHost = '',
     this.serverPort = 8787,
     this.serverPassword = '',
@@ -35,7 +36,9 @@ class AppSettingsState {
   final int scanHour;
   final int scanMinute;
   final bool batteryGuideShown;
-  /// 是否优先使用局域网 stockserver
+  /// 手机端自主采集/筛选（默认）。关则回退到局域网 stockserver。
+  final bool localAutonomous;
+  /// 是否对接局域网 stockserver（仅保留；被 localAutonomous 覆盖）
   final bool serverEnabled;
   final String serverHost;
   final int serverPort;
@@ -44,6 +47,9 @@ class AppSettingsState {
   final bool ready;
 
   bool get hasServerPassword => serverPassword.trim().isNotEmpty;
+
+  /// 真正走服务端数据时才为 true。
+  bool get useServerMode => !localAutonomous && serverEnabled;
 
   Locale get locale =>
       languageCode == 'en' ? const Locale('en') : const Locale('zh');
@@ -67,6 +73,7 @@ class AppSettingsState {
     int? scanHour,
     int? scanMinute,
     bool? batteryGuideShown,
+    bool? localAutonomous,
     bool? serverEnabled,
     String? serverHost,
     int? serverPort,
@@ -88,6 +95,7 @@ class AppSettingsState {
       scanHour: scanHour ?? this.scanHour,
       scanMinute: scanMinute ?? this.scanMinute,
       batteryGuideShown: batteryGuideShown ?? this.batteryGuideShown,
+      localAutonomous: localAutonomous ?? this.localAutonomous,
       serverEnabled: serverEnabled ?? this.serverEnabled,
       serverHost: serverHost ?? this.serverHost,
       serverPort: serverPort ?? this.serverPort,
@@ -120,7 +128,8 @@ class AppSettingsNotifier extends StateNotifier<AppSettingsState> {
     final scanHour = _prefs!.getInt('scan_hour') ?? 2;
     final scanMinute = _prefs!.getInt('scan_minute') ?? 0;
     final batteryGuideShown = _prefs!.getBool('battery_guide_shown') ?? false;
-    final serverEnabled = _prefs!.getBool('server_enabled') ?? true;
+    final localAutonomous = _prefs!.getBool('local_autonomous') ?? true;
+    final serverEnabled = _prefs!.getBool('server_enabled') ?? false;
     final serverHost = _prefs!.getString('server_host') ?? '';
     final serverPort = _prefs!.getInt('server_port') ?? 8787;
     final serverPassword = _prefs!.getString('server_password') ?? '';
@@ -137,6 +146,7 @@ class AppSettingsNotifier extends StateNotifier<AppSettingsState> {
       scanHour: scanHour.clamp(0, 23),
       scanMinute: scanMinute.clamp(0, 59),
       batteryGuideShown: batteryGuideShown,
+      localAutonomous: localAutonomous,
       serverEnabled: serverEnabled,
       serverHost: serverHost,
       serverPort: serverPort.clamp(1, 65535),
@@ -204,9 +214,22 @@ class AppSettingsNotifier extends StateNotifier<AppSettingsState> {
     await _prefs?.setBool('battery_guide_shown', shown);
   }
 
+  Future<void> setLocalAutonomous(bool enabled) async {
+    state = state.copyWith(
+      localAutonomous: enabled,
+      serverEnabled: !enabled,
+    );
+    await _prefs?.setBool('local_autonomous', enabled);
+    await _prefs?.setBool('server_enabled', !enabled);
+  }
+
   Future<void> setServerEnabled(bool enabled) async {
-    state = state.copyWith(serverEnabled: enabled);
+    state = state.copyWith(
+      serverEnabled: enabled,
+      localAutonomous: !enabled,
+    );
     await _prefs?.setBool('server_enabled', enabled);
+    await _prefs?.setBool('local_autonomous', !enabled);
   }
 
   Future<void> setServerHost(String host) async {

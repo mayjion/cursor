@@ -74,7 +74,18 @@ const _multiS3Zh =
 const _multiS3En =
     'Multi USB-CDC. WiFi/TCP stable transfer, larger payloads, ~30–100 ms WiFi latency typical. Same-chip interchange with other FL-WIFI / FUN-UART per docs.';
 
-/// 固定 8 项 FUN/FL 固件。
+const _espnowMultiS2Zh =
+    'USB 双路 CDC + ESP-NOW：COM1/COM2 各绑定一个端节点独立透传；建议小包，单包宜小于 100 字节。与同芯片其他 FUN-UART / FL-WIFI 按说明互刷，勿跨芯片。';
+const _espnowMultiS2En =
+    'Dual USB-CDC + ESP-NOW: each COM binds one peer for independent passthrough; prefer small packets under 100 bytes. Same-chip interchange with other FUN-UART / FL-WIFI per docs.';
+
+const _espnowMultiS3Zh =
+    'USB 双路 CDC + ESP-NOW：COM1/COM2 各绑定一个端节点独立透传；建议小包，单包宜小于 100 字节。与同芯片其他 FUN-UART / FL-WIFI 按说明互刷，勿跨芯片。';
+const _espnowMultiS3En =
+    'Dual USB-CDC + ESP-NOW: each COM binds one peer for independent passthrough; prefer small packets under 100 bytes. Same-chip interchange with other FUN-UART / FL-WIFI per docs.';
+
+
+/// FUN/FL 固件目录（含双 COM ESP-NOW）。
 const List<FirmwareCatalogEntry> kFirmwareCatalog = [
   FirmwareCatalogEntry(
     productId: 'FL-WIFI-C3',
@@ -154,6 +165,26 @@ const List<FirmwareCatalogEntry> kFirmwareCatalog = [
     titleEn: 'FL-WIFI-S3COM',
     descriptionZh: _multiS3Zh,
     descriptionEn: _multiS3En,
+    targetChip: FirmwareTargetChip.esp32s3,
+  ),
+  FirmwareCatalogEntry(
+    productId: 'FUN-UART-S2COM-ESPNOW',
+    assetPath: 'assets/firmware/FUN-UART-S2COM-ESPNOW.bin.enc',
+    otaUploadFilename: 'FUN-UART-S2COM-ESPNOW.bin',
+    titleZh: 'FUN-UART-S2COM-ESPNOW',
+    titleEn: 'FUN-UART-S2COM-ESPNOW',
+    descriptionZh: _espnowMultiS2Zh,
+    descriptionEn: _espnowMultiS2En,
+    targetChip: FirmwareTargetChip.esp32s2,
+  ),
+  FirmwareCatalogEntry(
+    productId: 'FUN-UART-S3COM-ESPNOW',
+    assetPath: 'assets/firmware/FUN-UART-S3COM-ESPNOW.bin.enc',
+    otaUploadFilename: 'FUN-UART-S3COM-ESPNOW.bin',
+    titleZh: 'FUN-UART-S3COM-ESPNOW',
+    titleEn: 'FUN-UART-S3COM-ESPNOW',
+    descriptionZh: _espnowMultiS3Zh,
+    descriptionEn: _espnowMultiS3En,
     targetChip: FirmwareTargetChip.esp32s3,
   ),
 ];

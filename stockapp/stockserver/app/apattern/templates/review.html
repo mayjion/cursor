@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+{% block body %}
+<h1>复盘</h1>
+<p class="muted">回测基线：胜率 54.3%，均值 +21.9%。仓库里没有原始 <code>analyze.py</code>，这里按需求文档的状态机复算：补仓价按 0.925P，止损线按 0.9625P×0.85，到期月不再新开补仓。投入资金收益率里，高质半仓等于价格涨跌；含现金收益率把另一半闲置现金按 0 收益计算。</p>
+
+<h2>已确认信号的理论路径</h2>
+<p>样本 {{ paper_stats.n }} · 胜率 {{ paper_stats.win|pct }} · 投入资金均值 {{ paper_stats.avg|ret }} · 含现金均值 {{ paper_stats.account|ret }}</p>
+<div class="table-wrap">
+  <table>
+    <thead><tr><th>股票</th><th>入场月</th><th>理论价</th><th>结果</th><th>退出</th><th>投入资金</th><th>含现金</th></tr></thead>
+    <tbody>
+      {% for row in paper %}
+      <tr>
+        <td><a href="/signals/{{ row.id }}">{{ row.name }} {{ row.code }}</a></td>
+        <td>{{ row.entry_month }}</td>
+        <td>{{ row.theoretical_entry|px }}</td>
+        <td>{{ row.reason|label if row.reason else "未到期" }} · {{ row.quality|label }}</td>
+        <td>{{ row.exit_month or "—" }} @ {{ row.exit_price|px }}</td>
+        <td>{{ row.position_return|ret }}</td>
+        <td>{{ row.account_return|ret }}</td>
+      </tr>
+      {% else %}
+      <tr><td colspan="7">还没有已确认信号。</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+
+<h2>你实际平掉的仓</h2>
+<p>样本 {{ actual_stats.n }} · 胜率 {{ actual_stats.win|pct }} · 投入资金均值 {{ actual_stats.avg|ret }} · 含现金均值 {{ actual_stats.account|ret }}</p>
+<div class="table-wrap">
+  <table>
+    <thead><tr><th>股票</th><th>入场</th><th>退出</th><th>原因</th><th>投入资金</th><th>含现金</th></tr></thead>
+    <tbody>
+      {% for row in actual %}
+      <tr>
+        <td>{{ row.name }} {{ row.code }}</td>
+        <td>{{ row.entry_date }} @ {{ row.entry_price|px }}</td>
+        <td>{{ row.exit_date }} @ {{ row.exit_price|px }}</td>
+        <td>{{ row.exit_reason|label }}</td>
+        <td>{{ row.position_return|ret }}</td>
+        <td>{{ row.account_return|ret }}</td>
+      </tr>
+      {% else %}
+      <tr><td colspan="6">还没有已录入卖出价的持仓。</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}

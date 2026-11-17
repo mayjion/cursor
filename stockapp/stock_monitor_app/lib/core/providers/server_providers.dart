@@ -2,11 +2,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../api/stockserver_client.dart';
 import '../settings/app_settings.dart';
+import '../storage/limitup_board_storage.dart';
 
 /// 当前配置下的客户端；未配置 host 时为 null。
 final stockServerClientProvider = Provider<StockServerClient?>((ref) {
   final s = ref.watch(appSettingsProvider);
-  if (!s.serverEnabled) return null;
+  if (s.localAutonomous || !s.serverEnabled) return null;
   final host = s.serverHost.trim();
   if (host.isEmpty) return null;
   return StockServerClient(
@@ -57,10 +58,10 @@ class ServerConnectionNotifier extends StateNotifier<ServerConnectionState> {
 
   Future<bool> check() async {
     final settings = ref.read(appSettingsProvider);
-    if (!settings.serverEnabled) {
-      state = const ServerConnectionState(
+    if (settings.localAutonomous || !settings.serverEnabled) {
+      state = ServerConnectionState(
         connected: false,
-        message: '已关闭服务端对接',
+        message: settings.localAutonomous ? '手机端自主运行中' : '已关闭服务端对接',
       );
       return false;
     }
@@ -205,14 +206,36 @@ final serverStockPoolProvider =
   return client.stockPool();
 });
 
-/// 涨停观察榜（重点池 / 观察池）。
-final serverLimitupBoardProvider =
+/// 涨停观察榜：本地读缓存；服务器模式拉 API。刷新任务完成前不覆盖旧结果。
+final limitupBoardProvider =
     FutureProvider.autoDispose<Map<String, dynamic>?>((ref) async {
+  final settings = ref.watch(appSettingsProvider);
+  if (settings.localAutonomous) {
+    return LimitupBoardStorage.loadPayload();
+  }
   final conn = ref.watch(serverConnectionProvider);
   final client = ref.watch(stockServerClientProvider);
   if (!conn.connected || client == null) return null;
   return client.limitupBoard();
 });
+
+class LocalJobStatusNotifier extends StateNotifier<LocalJobStatus> {
+  LocalJobStatusNotifier() : super(const LocalJobStatus()) {
+    refresh();
+  }
+
+  Future<void> refresh() async {
+    state = await LimitupBoardStorage.loadJob();
+  }
+}
+
+final localJobStatusProvider =
+    StateNotifierProvider<LocalJobStatusNotifier, LocalJobStatus>((ref) {
+  return LocalJobStatusNotifier();
+});
+
+/// 兼容旧名。
+final serverLimitupBoardProvider = limitupBoardProvider;
 
 /// 个股投研报告（需已连接 stockserver）。
 class StockAnalysisNotifier

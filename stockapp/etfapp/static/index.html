@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0c1210">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="持仓走势">
+  <title>持仓与走势</title>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/icon.png">
+  <link rel="apple-touch-icon" href="/icon.png">
+  <link rel="stylesheet" href="/style.css?v=2">
+</head>
+<body>
+  <header class="top">
+    <button id="back" class="back" hidden type="button" aria-label="返回">返回</button>
+    <div class="title-block">
+      <h1 id="title">持仓与走势</h1>
+      <p id="subtitle">公募、国家队、被动 ETF 和指数点位</p>
+    </div>
+    <button id="refresh" class="ghost" type="button">更新</button>
+  </header>
+  <div id="progress" class="progress" hidden>
+    <div id="progress-bar"></div>
+    <span id="progress-text"></span>
+  </div>
+  <nav id="filters" class="filters" aria-label="分组"></nav>
+  <main id="app"></main>
+  <footer class="foot">
+    <p>披露有滞后。季报只覆盖基金前十大重仓，国家队只统计进了十大流通股东的部分。图用来观察方向，不构成投资建议。</p>
+  </footer>
+  <script src="/app.js?v=3"></script>
+</body>
+</html>

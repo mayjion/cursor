@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% block body %}
+<h1>两低就位观察清单</h1>
+<p class="muted">共 {{ total }} 只。DIF≤0、分位≤20%、尚未金叉。价格若来自还没走完的月份，只作预估，不会当成正式信号。</p>
+<div class="table-wrap">
+  <table>
+    <thead><tr><th>股票</th><th>月份</th><th>分位</th><th>价格</th><th>DIF</th><th>DEA</th><th>预估</th></tr></thead>
+    <tbody>
+      {% for row in rows %}
+      <tr>
+        <td>{{ row.name }} {{ row.code }}</td>
+        <td>{{ row.as_of_month }}</td>
+        <td>{{ row.pct_rank|pct }}</td>
+        <td>{{ row.price|px }}</td>
+        <td>{{ row.dif|px }}</td>
+        <td>{{ row.dea|px }}</td>
+        <td>{{ "月内预估" if row.is_estimate else "已收盘" }}</td>
+      </tr>
+      {% else %}
+      <tr><td colspan="7">清单是空的。先扫描。</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+<p>
+  {% if page > 1 %}<a href="/watch?page={{ page - 1 }}">上一页</a>{% endif %}
+  {% if page * size < total %}<a href="/watch?page={{ page + 1 }}">下一页</a>{% endif %}
+</p>
+{% endblock %}

@@ -11,6 +11,7 @@ import '../../core/firmware/ap_device_family.dart';
 import '../../core/firmware/ap_device_info.dart';
 import '../../core/firmware/flasher_burner_catalog.dart';
 import '../../core/firmware/firmware_asset_loader.dart';
+import '../../core/firmware/firmware_key.dart';
 import '../../core/firmware/firmware_catalog.dart';
 import '../../core/firmware/firmware_target_chip.dart';
 import '../../core/firmware/fun_ap_ota_client.dart';
@@ -54,6 +55,8 @@ class _FirmwareUpgradeScreenState extends ConsumerState<FirmwareUpgradeScreen> {
   int _downloadProgress = 0;
   String? _downloadError;
   String? _remoteCachePath;
+
+  bool _aesKeyReady = true;
 
   Future<void> _refreshNetwork() async {
     setState(() {
@@ -368,7 +371,11 @@ class _FirmwareUpgradeScreenState extends ConsumerState<FirmwareUpgradeScreen> {
     super.initState();
     _remoteRepo = FirmwareRemoteRepository();
     _firmwareLoader = FirmwareAssetLoader(cache: _remoteRepo.cache);
-    otaLogPhase('firmware_screen_open');
+    _aesKeyReady = tryResolveFirmwareAesKey() != null;
+    otaLogPhase(
+      'firmware_screen_open',
+      detail: 'aesKeyReady=$_aesKeyReady',
+    );
     WidgetsBinding.instance.addPostFrameCallback((_) => _refreshNetwork());
   }
 
@@ -457,8 +464,8 @@ class _FirmwareUpgradeScreenState extends ConsumerState<FirmwareUpgradeScreen> {
         : (_deviceInfo!.isFlasherBurner
             ? flasherBurnerCatalogEntriesForDevice(_deviceInfo!.product)
             : _deviceInfo!.isTriDtu
-                ? triDtuCatalogEntriesForDevice(_deviceInfo!.product)
-                : (chip == null ? <FirmwareCatalogEntry>[] : catalogForChip(chip)));
+                    ? triDtuCatalogEntriesForDevice(_deviceInfo!.product)
+                    : (chip == null ? <FirmwareCatalogEntry>[] : catalogForChip(chip)));
 
     return Scaffold(
       appBar: AppBar(
@@ -494,6 +501,19 @@ class _FirmwareUpgradeScreenState extends ConsumerState<FirmwareUpgradeScreen> {
                   color: Theme.of(context).colorScheme.secondary,
                 ),
           ),
+          if (!_aesKeyReady) ...[
+            const SizedBox(height: 12),
+            Card(
+              color: Theme.of(context).colorScheme.errorContainer,
+              child: Padding(
+                padding: const EdgeInsets.all(12),
+                child: Text(
+                  strings.firmwareAesKeyMissing,
+                  style: TextStyle(color: Theme.of(context).colorScheme.onErrorContainer),
+                ),
+              ),
+            ),
+          ],
           const SizedBox(height: 16),
           Card(
             child: Padding(

@@ -1,0 +1,414 @@
+"""行情适配。主源 baostock，失败时用东财公开 K 线（与 akshare 东财接口同一来源）。"""
+
+from __future__ import annotations
+
+import logging
+import time
+from typing import Any, Protocol
+
+import httpx
+
+from app.apattern.config import data_cfg
+
+log = logging.getLogger("apattern")
+
+_HEADERS = {
+    "User-Agent": "Mozilla/5.0 stockserver-apattern (personal research)",
+    "Referer": "https://quote.eastmoney.com/",
+}
+_CLIST = [
+    "https://push2.eastmoney.com/api/qt/clist/get",
+    "https://push2delay.eastmoney.com/api/qt/clist/get",
+    "https://82.push2.eastmoney.com/api/qt/clist/get",
+]
+_KLINE = [
+    "https://push2his.eastmoney.com/api/qt/stock/kline/get",
+    "https://push2delay.eastmoney.com/api/qt/stock/kline/get",
+]
+_A_SHARE_FS = "m:0+t:6,m:0+t:80,m:1+t:2,m:1+t:23,m:0+t:81+s:2048"
+
+
+def is_a_share(code: str) -> bool:
+    if len(code) != 6 or not code.isdigit():
+        return False
+    prefixes = ("600", "601", "603", "605", "688", "689", "000", "001", "002", "003", "300", "301", "43", "83", "87", "92")
+    return code.startswith(prefixes) or code.startswith(("4", "8"))
+
+
+def secid(code: str) -> str:
+    if code.startswith(("8", "4", "92")):
+        return f"0.{code}"
+    if code.startswith(("6", "9")):
+        return f"1.{code}"
+    return f"0.{code}"
+
+
+def bs_code(code: str) -> str:
+    if code.startswith(("8", "4", "92")):
+        return f"bj.{code}"
+    if code.startswith(("6", "9")):
+        return f"sh.{code}"
+    return f"sz.{code}"
+
+
+def sane_ohlc(open_: float, high: float, low: float, close: float) -> bool:
+    if min(open_, high, low, close) <= 0:
+        return False
+    if high + 1e-6 < max(open_, close, low):
+        return False
+    if low - 1e-6 > min(open_, close, high):
+        return False
+    return True
+
+
+def parse_eastmoney_kline(code: str, lines: list[str], source: str) -> list[dict[str, Any]]:
+    """东财 K 线字段顺序：日期,开盘,收盘,最高,最低,成交量。"""
+    found: dict[str, dict[str, Any]] = {}
+    for line in lines:
+        parts = str(line).split(",")
+        if len(parts) < 6:
+            continue
+        trade_date = parts[0][:10]
+        if len(trade_date) < 7:
+            continue
+        try:
+            open_, close, high, low = (float(parts[1]), float(parts[2]), float(parts[3]), float(parts[4]))
+            volume = float(parts[5]) if parts[5] else None
+        except ValueError:
+            continue
+        if not sane_ohlc(open_, high, low, close):
+            continue
+        month = trade_date[:7]
+        found[month] = {
+            "code": code,
+            "month": month,
+            "trade_date": trade_date,
+            "open": open_,
+            "high": high,
+            "low": low,
+            "close": close,
+            "volume": volume,
+            "adjust_flag": "qfq",
+            "source": source,
+            "is_complete": 0,
+        }
+    return [found[key] for key in sorted(found)]
+
+
+def parse_day_lines(lines: list[str], source: str) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for line in lines:
+        parts = str(line).split(",")
+        if len(parts) < 6:
+            continue
+        trade_date = parts[0][:10]
+        if trade_date in seen:
+            continue
+        try:
+            open_, close, high, low = (float(parts[1]), float(parts[2]), float(parts[3]), float(parts[4]))
+            volume = float(parts[5]) if parts[5] else None
+        except ValueError:
+            continue
+        if not sane_ohlc(open_, high, low, close):
+            continue
+        seen.add(trade_date)
+        out.append(
+            {
+                "trade_date": trade_date,
+                "open": open_,
+                "high": high,
+                "low": low,
+                "close": close,
+                "volume": volume,
+                "source": source,
+            }
+        )
+    out.sort(key=lambda item: item["trade_date"])
+    return out
+
+
+class BarSource(Protocol):
+    name: str
+
+    def close(self) -> None: ...
+
+    def list_stocks(self) -> list[dict[str, Any]]: ...
+
+    def monthly_bars(self, code: str, start: str) -> list[dict[str, Any]]: ...
+
+    def daily_bars(self, code: str, start: str) -> list[dict[str, Any]]: ...
+
+    def trade_dates(self, start: str, end: str) -> list[str]: ...
+
+
+def _num(value: str) -> float | None:
+    text = (value or "").strip()
+    if not text:
+        return None
+    try:
+        return float(text)
+    except ValueError:
+        return None
+
+
+class EastmoneySource:
+    name = "eastmoney"
+
+    def __init__(self) -> None:
+        self.client = httpx.Client(headers=_HEADERS, timeout=30.0, follow_redirects=True)
+        self.retries = int(data_cfg().get("max_retries") or 3)
+
+    def close(self) -> None:
+        self.client.close()
+
+    def _get(self, urls: list[str], params: dict[str, str]) -> dict[str, Any]:
+        last: Exception | None = None
+        for attempt in range(self.retries):
+            for url in urls:
+                try:
+                    resp = self.client.get(url, params=params)
+                    resp.raise_for_status()
+                    payload = resp.json()
+                    if isinstance(payload, dict):
+                        return payload
+                except Exception as exc:  # noqa: BLE001
+                    last = exc
+            time.sleep(0.6 * (attempt + 1))
+        raise RuntimeError(f"东财请求失败：{last}")
+
+    def list_stocks(self) -> list[dict[str, Any]]:
+        found: dict[str, dict[str, Any]] = {}
+        page = 1
+        total = None
+        while page <= 80:
+            payload = self._get(
+                _CLIST,
+                {
+                    "pn": str(page),
+                    "pz": "100",
+                    "po": "1",
+                    "np": "1",
+                    "fltt": "2",
+                    "invt": "2",
+                    "fid": "f12",
+                    "fs": _A_SHARE_FS,
+                    "fields": "f12,f14,f100,f26",
+                    "ut": "fa5fd1943c7b386f172d6893dbfba10b",
+                },
+            )
+            data = payload.get("data") or {}
+            if total is None:
+                total = int(data.get("total") or 0)
+            diff = data.get("diff") or []
+            if isinstance(diff, dict):
+                diff = list(diff.values())
+            if not diff:
+                break
+            for item in diff:
+                if not isinstance(item, dict):
+                    continue
+                code = str(item.get("f12") or "").zfill(6)
+                if not is_a_share(code):
+                    continue
+                list_date = str(item.get("f26") or "")
+                if len(list_date) == 8 and list_date.isdigit():
+                    list_date = f"{list_date[:4]}-{list_date[4:6]}-{list_date[6:8]}"
+                else:
+                    list_date = ""
+                found[code] = {
+                    "code": code,
+                    "name": str(item.get("f14") or code),
+                    "list_date": list_date,
+                    "delist_date": "",
+                    "status": "listed",
+                    "industry": str(item.get("f100") or ""),
+                }
+            if total and page * 100 >= total:
+                break
+            if len(diff) < 100:
+                break
+            page += 1
+            time.sleep(0.15)
+        return list(found.values())
+
+    def _kline(self, code: str, start: str, klt: str, limit: str) -> list[str]:
+        payload = self._get(
+            _KLINE,
+            {
+                "secid": secid(code),
+                "fields1": "f1,f2,f3,f4,f5,f6",
+                "fields2": "f51,f52,f53,f54,f55,f56,f57,f58,f59,f60,f61",
+                "klt": klt,
+                "fqt": "1",
+                "beg": start.replace("-", "")[:8],
+                "end": "20500101",
+                "lmt": limit,
+                "ut": "fa5fd1943c7b386f172d6893dbfba10b",
+            },
+        )
+        data = payload.get("data") or {}
+        lines = data.get("klines") or []
+        return [line for line in lines if isinstance(line, str)]
+
+    def monthly_bars(self, code: str, start: str) -> list[dict[str, Any]]:
+        return parse_eastmoney_kline(code, self._kline(code, start, "103", "100000"), self.name)
+
+    def daily_bars(self, code: str, start: str) -> list[dict[str, Any]]:
+        return parse_day_lines(self._kline(code, start, "101", "80"), self.name)
+
+    def trade_dates(self, start: str, end: str) -> list[str]:
+        lines = self._kline("000001", start, "101", "80")
+        return [line.split(",")[0][:10] for line in lines if line]
+
+
+class BaostockSource:
+    name = "baostock"
+
+    def __init__(self) -> None:
+        import baostock as bs
+
+        self.bs = bs
+        self._queries = 0
+        self._login()
+
+    def _login(self) -> None:
+        result = self.bs.login()
+        if getattr(result, "error_code", "1") != "0":
+            raise RuntimeError(getattr(result, "error_msg", "baostock 登录失败"))
+
+    def close(self) -> None:
+        try:
+            self.bs.logout()
+        except Exception:  # noqa: BLE001
+            pass
+
+    def _relogin_sometimes(self) -> None:
+        self._queries += 1
+        if self._queries % 300 == 0:
+            try:
+                self.bs.logout()
+            except Exception:  # noqa: BLE001
+                pass
+            time.sleep(0.4)
+            self._login()
+
+    def _rows(self, result: Any) -> list[list[str]]:
+        if getattr(result, "error_code", "1") != "0":
+            raise RuntimeError(getattr(result, "error_msg", "baostock 查询失败"))
+        rows: list[list[str]] = []
+        while result.next():
+            rows.append(list(result.get_row_data()))
+        return rows
+
+    def list_stocks(self) -> list[dict[str, Any]]:
+        self._relogin_sometimes()
+        basic_rows = self._rows(self.bs.query_stock_basic())
+        industry: dict[str, str] = {}
+        try:
+            self._relogin_sometimes()
+            for row in self._rows(self.bs.query_stock_industry()):
+                if len(row) >= 4:
+                    industry[row[1].split(".")[-1]] = row[3]
+        except Exception as exc:  # noqa: BLE001
+            log.warning("baostock 行业列表失败，股票池仍可用：%s", exc)
+        found: dict[str, dict[str, Any]] = {}
+        for row in basic_rows:
+            # code, code_name, ipoDate, outDate, type, status
+            if len(row) < 6 or row[4] != "1":
+                continue
+            code = row[0].split(".")[-1]
+            if not is_a_share(code):
+                continue
+            status = "listed" if row[5] == "1" else "delisted"
+            found[code] = {
+                "code": code,
+                "name": row[1] or code,
+                "list_date": row[2] or "",
+                "delist_date": row[3] or "",
+                "status": status,
+                "industry": industry.get(code, ""),
+            }
+        return list(found.values())
+
+    def _history(self, code: str, start: str, end: str, frequency: str) -> list[list[str]]:
+        self._relogin_sometimes()
+        result = self.bs.query_history_k_data_plus(
+            bs_code(code),
+            "date,code,open,high,low,close,volume,amount,adjustflag",
+            start_date=start,
+            end_date=end,
+            frequency=frequency,
+            adjustflag="2",
+        )
+        return self._rows(result)
+
+    def monthly_bars(self, code: str, start: str) -> list[dict[str, Any]]:
+        found: dict[str, dict[str, Any]] = {}
+        for row in self._history(code, start, "2050-01-01", "m"):
+            if len(row) < 6:
+                continue
+            trade_date = row[0][:10]
+            open_, high, low, close = _num(row[2]), _num(row[3]), _num(row[4]), _num(row[5])
+            if None in (open_, high, low, close) or not sane_ohlc(open_, high, low, close):  # type: ignore[arg-type]
+                continue
+            flag = row[8] if len(row) > 8 else "2"
+            if flag not in {"", "2"}:
+                continue
+            month = trade_date[:7]
+            found[month] = {
+                "code": code,
+                "month": month,
+                "trade_date": trade_date,
+                "open": open_,
+                "high": high,
+                "low": low,
+                "close": close,
+                "volume": _num(row[6]) if len(row) > 6 else None,
+                "adjust_flag": "qfq",
+                "source": self.name,
+                "is_complete": 0,
+            }
+        return [found[key] for key in sorted(found)]
+
+    def daily_bars(self, code: str, start: str) -> list[dict[str, Any]]:
+        out: list[dict[str, Any]] = []
+        for row in self._history(code, start, "2050-01-01", "d"):
+            if len(row) < 6:
+                continue
+            open_, high, low, close = _num(row[2]), _num(row[3]), _num(row[4]), _num(row[5])
+            if None in (open_, high, low, close) or not sane_ohlc(open_, high, low, close):  # type: ignore[arg-type]
+                continue
+            out.append(
+                {
+                    "trade_date": row[0][:10],
+                    "open": open_,
+                    "high": high,
+                    "low": low,
+                    "close": close,
+                    "volume": _num(row[6]) if len(row) > 6 else None,
+                    "source": self.name,
+                }
+            )
+        out.sort(key=lambda item: item["trade_date"])
+        return out
+
+    def trade_dates(self, start: str, end: str) -> list[str]:
+        self._relogin_sometimes()
+        rows = self._rows(self.bs.query_trade_dates(start_date=start, end_date=end))
+        dates: list[str] = []
+        for row in rows:
+            if len(row) >= 2 and row[1] == "1":
+                dates.append(row[0][:10])
+        return dates
+
+
+def open_source(prefer: str | None = None) -> BarSource:
+    choice = (prefer or str(data_cfg().get("source") or "baostock")).lower()
+    if choice == "eastmoney":
+        return EastmoneySource()
+    try:
+        return BaostockSource()
+    except Exception as exc:  # noqa: BLE001
+        log.warning("baostock 不可用，改用东财公开接口：%s", exc)
+        return EastmoneySource()

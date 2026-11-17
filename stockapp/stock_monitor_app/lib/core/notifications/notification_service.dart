@@ -163,6 +163,25 @@ class NotificationService {
     );
   }
 
+  Future<void> showLimitupBoardAlert({
+    required int focus,
+    required int watch,
+  }) async {
+    await initialize();
+    await _plugin.show(
+      recommendationReminderId + 2,
+      '涨停观察榜已更新',
+      '重点池 $focus · 观察池 $watch',
+      const NotificationDetails(
+        android: AndroidNotificationDetails(
+          recommendationChannelId,
+          recommendationChannelName,
+          channelDescription: '每日低估推荐更新',
+        ),
+      ),
+    );
+  }
+
   Future<void> showReversalAlert({
     required String code,
     required String name,

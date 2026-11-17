@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% block body %}
+<p><a href="/">返回</a></p>
+<h1>{{ row.name }} {{ row.code }}</h1>
+<p>{{ row.status|label }} · 金叉月 {{ row.cross_month }} · DIF {{ row.dif|px }} · DEA {{ row.dea|px }}</p>
+<p>信号月收盘 {{ row.signal_close|px }} · 预估分位 {{ row.preview_pct|pct }} · 入场分位 {{ row.pct_rank|pct }}</p>
+<p>理论入场价 {{ row.theoretical_entry|px }} {% if row.entry_date %}（{{ row.entry_date }}）{% endif %}</p>
+<p class="muted">{{ note }} 橙点是金叉月。上图是月收盘，下图绿线是 DIF、橙线是 DEA。</p>
+{% if chart %}<div class="chart">{{ chart|safe }}</div>{% endif %}
+{% if macd %}<div class="chart">{{ macd|safe }}</div>{% endif %}
+{% if dea %}<div class="chart">{{ dea|safe }}</div>{% endif %}
+<div class="table-wrap">
+  <table>
+    <thead><tr><th>月</th><th>收盘</th><th>DIF</th><th>DEA</th></tr></thead>
+    <tbody>
+      {% for item in table %}
+      <tr>
+        <td>{{ item.month }}</td>
+        <td>{{ item.close|px }}</td>
+        <td>{{ item.dif|px }}</td>
+        <td>{{ item.dea|px }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}

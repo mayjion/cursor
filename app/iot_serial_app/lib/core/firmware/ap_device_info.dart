@@ -124,6 +124,9 @@ FirmwareTargetChip inferChipFromProduct(String raw) {
   if (s.contains('S3COM') || s.contains('S3USBDEV') || s.contains('FUN-UART-S3')) {
     return FirmwareTargetChip.esp32s3;
   }
+  if (s.startsWith('ESPFLASHER') || s.startsWith('PYFLASHER') || s.contains('FL-TRI-S3')) {
+    return FirmwareTargetChip.esp32s3;
+  }
   if (s.contains('S2COM') || s.contains('FUN-UART-S2')) {
     return FirmwareTargetChip.esp32s2;
   }

@@ -15,6 +15,7 @@ import '../../core/settings/app_strings.dart';
 import '../../core/settings/app_theme.dart';
 import '../../core/storage/flow_cache_storage.dart';
 import '../../core/storage/position_signal_storage.dart';
+import '../../core/api/eastmoney_client.dart';
 import '../../core/api/watchlist_repository.dart';
 import 'flow_charts.dart';
 import 'stock_analysis_screen.dart';
@@ -102,12 +103,11 @@ class _StockDetailScreenState extends ConsumerState<StockDetailScreen>
           );
         }
       } else {
-        final market = widget.code.startsWith('6') ? 'SH' : 'SZ';
         await WatchlistRepository.save(
           ref,
           code: widget.code,
           name: _name,
-          market: market,
+          market: EastmoneyClient.marketFromCodeOrDefault(widget.code),
         );
         setState(() => _inWatchlist = true);
         if (mounted) {
@@ -133,19 +133,6 @@ class _StockDetailScreenState extends ConsumerState<StockDetailScreen>
   @override
   Widget build(BuildContext context) {
     final strings = ref.watch(appStringsProvider);
-    final profileAsync = ref.watch(stockProfileProvider(widget.code));
-    final newsAsync = ref.watch(stockNewsProvider(widget.code));
-    final recsAsync = ref.watch(todayRecommendationsProvider);
-
-    RecommendationItem? recItem;
-    recsAsync.whenData((data) {
-      for (final item in data.items) {
-        if (item.code == widget.code) {
-          recItem = item;
-          break;
-        }
-      }
-    });
 
     return Scaffold(
       appBar: AppBar(
@@ -191,77 +178,119 @@ class _StockDetailScreenState extends ConsumerState<StockDetailScreen>
           : TabBarView(
               controller: _tabController,
               children: [
-                _OverviewTab(
-                  display: _todayDisplay,
-                  profileAsync: profileAsync,
-                  recItem: recItem,
-                  latestSignal:
-                      _signals.isNotEmpty ? _signals.first : null,
-                  strings: strings,
-                  onRefresh: _load,
+                _KeepAliveTab(
+                  child: _OverviewTab(
+                    code: widget.code,
+                    display: _todayDisplay,
+                    latestSignal:
+                        _signals.isNotEmpty ? _signals.first : null,
+                    strings: strings,
+                    onRefresh: _load,
+                  ),
                 ),
-                _FundamentalsTab(
-                  code: widget.code,
-                  profileAsync: profileAsync,
-                  recItem: recItem,
-                  strings: strings,
-                  onRefresh: () async {
-                    ref.invalidate(stockProfileProvider(widget.code));
-                    ref.invalidate(institutionalHoldRecordsProvider(widget.code));
-                    await Future.wait([
-                      ref.read(stockProfileProvider(widget.code).future),
-                      ref.read(institutionalHoldRecordsProvider(widget.code).future),
-                    ]);
-                  },
+                _KeepAliveTab(
+                  child: _FundamentalsTab(
+                    code: widget.code,
+                    strings: strings,
+                  ),
                 ),
-                _TechnicalTab(
-                  code: widget.code,
-                  flows: _flows,
-                  intraday: _intraday,
-                  signals: _signals,
-                  strings: strings,
-                  onRefresh: _load,
+                _KeepAliveTab(
+                  child: _TechnicalTab(
+                    code: widget.code,
+                    flows: _flows,
+                    intraday: _intraday,
+                    signals: _signals,
+                    strings: strings,
+                    onRefresh: _load,
+                  ),
                 ),
-                _NewsTab(
-                  code: widget.code,
-                  newsAsync: newsAsync,
-                  strings: strings,
+                _KeepAliveTab(
+                  child: _NewsTab(
+                    code: widget.code,
+                    strings: strings,
+                  ),
                 ),
-                StockAnalysisBody(code: widget.code),
+                _KeepAliveTab(
+                  child: StockAnalysisBody(code: widget.code),
+                ),
               ],
             ),
     );
   }
 }
 
-class _OverviewTab extends StatelessWidget {
+RecommendationItem? _recommendationFor(
+  AsyncValue<TodayRecommendations> recsAsync,
+  String code,
+) {
+  return recsAsync.maybeWhen(
+    data: (data) {
+      for (final item in data.items) {
+        if (item.code == code) return item;
+      }
+      return null;
+    },
+    orElse: () => null,
+  );
+}
+
+class _KeepAliveTab extends StatefulWidget {
+  const _KeepAliveTab({required this.child});
+
+  final Widget child;
+
+  @override
+  State<_KeepAliveTab> createState() => _KeepAliveTabState();
+}
+
+class _KeepAliveTabState extends State<_KeepAliveTab>
+    with AutomaticKeepAliveClientMixin {
+  @override
+  bool get wantKeepAlive => true;
+
+  @override
+  Widget build(BuildContext context) {
+    super.build(context);
+    return widget.child;
+  }
+}
+
+class _OverviewTab extends ConsumerWidget {
   const _OverviewTab({
+    required this.code,
     required this.display,
-    required this.profileAsync,
-    required this.recItem,
     required this.latestSignal,
     required this.strings,
     required this.onRefresh,
   });
 
+  final String code;
   final TodayFlowDisplay? display;
-  final AsyncValue<StockProfile> profileAsync;
-  final RecommendationItem? recItem;
   final PositionSignalRecord? latestSignal;
   final AppStrings strings;
   final Future<void> Function() onRefresh;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final profileAsync = ref.watch(stockProfileProvider(code));
+    final recItem = _recommendationFor(
+      ref.watch(todayRecommendationsProvider),
+      code,
+    );
     return RefreshIndicator(
       onRefresh: onRefresh,
       child: ListView(
         padding: const EdgeInsets.all(16),
+        physics: const AlwaysScrollableScrollPhysics(
+          parent: ClampingScrollPhysics(),
+        ),
         children: [
           if (display != null)
             _SummaryCard(display: display!, strings: strings),
           const SizedBox(height: 12),
           profileAsync.when(
+            skipLoadingOnReload: true,
+            skipLoadingOnRefresh: true,
             loading: () => const LinearProgressIndicator(),
             error: (e, _) => const SizedBox.shrink(),
             data: (profile) => _ProfileOverviewCard(
@@ -276,7 +305,7 @@ class _OverviewTab extends StatelessWidget {
           ],
           if (recItem != null) ...[
             const SizedBox(height: 12),
-            _RecommendationSummaryCard(item: recItem!, strings: strings),
+            _RecommendationSummaryCard(item: recItem, strings: strings),
           ],
         ],
       ),
@@ -411,30 +440,30 @@ class _RecommendationSummaryCard extends StatelessWidget {
 class _FundamentalsTab extends ConsumerWidget {
   const _FundamentalsTab({
     required this.code,
-    required this.profileAsync,
-    required this.recItem,
     required this.strings,
-    required this.onRefresh,
   });
 
   final String code;
-  final AsyncValue<StockProfile> profileAsync;
-  final RecommendationItem? recItem;
   final AppStrings strings;
-  final Future<void> Function() onRefresh;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final profileAsync = ref.watch(stockProfileProvider(code));
     final holdAsync = ref.watch(institutionalHoldRecordsProvider(code));
+    final recItem = _recommendationFor(
+      ref.watch(todayRecommendationsProvider),
+      code,
+    );
 
     return profileAsync.when(
+      skipLoadingOnReload: true,
+      skipLoadingOnRefresh: true,
       loading: () => const Center(child: CircularProgressIndicator()),
       error: (e, _) => Center(child: Text('$e')),
-      data: (profile) => RefreshIndicator(
-        onRefresh: onRefresh,
-        child: ListView(
-          padding: const EdgeInsets.all(16),
-          children: [
+      data: (profile) => ListView(
+        padding: const EdgeInsets.all(16),
+        physics: const ClampingScrollPhysics(),
+        children: [
             if (profile.industry.isNotEmpty)
               Card(
                 child: ListTile(
@@ -527,6 +556,8 @@ class _FundamentalsTab extends ConsumerWidget {
             ),
             const SizedBox(height: 8),
             holdAsync.when(
+              skipLoadingOnReload: true,
+              skipLoadingOnRefresh: true,
               loading: () => const Padding(
                 padding: EdgeInsets.all(16),
                 child: Center(child: CircularProgressIndicator()),
@@ -565,23 +596,23 @@ class _FundamentalsTab extends ConsumerWidget {
                     children: [
                       _FundRow(
                         label: strings.scoreValuation,
-                        value: recItem!.valuationScore.toStringAsFixed(0),
+                        value: recItem.valuationScore.toStringAsFixed(0),
                       ),
                       _FundRow(
                         label: strings.scoreGrowth,
-                        value: recItem!.growthScore.toStringAsFixed(0),
+                        value: recItem.growthScore.toStringAsFixed(0),
                       ),
                       _FundRow(
                         label: strings.scoreSpace,
-                        value: recItem!.spaceScore.toStringAsFixed(0),
+                        value: recItem.spaceScore.toStringAsFixed(0),
                       ),
                       _FundRow(
                         label: strings.scoreInstitution,
-                        value: recItem!.institutionScore.toStringAsFixed(0),
+                        value: recItem.institutionScore.toStringAsFixed(0),
                       ),
                       _FundRow(
                         label: strings.scoreMomentum,
-                        value: recItem!.momentumScore.toStringAsFixed(0),
+                        value: recItem.momentumScore.toStringAsFixed(0),
                       ),
                     ],
                   ),
@@ -590,7 +621,6 @@ class _FundamentalsTab extends ConsumerWidget {
             ],
           ],
         ),
-      ),
     );
   }
 }
@@ -795,17 +825,18 @@ class _TechnicalTab extends ConsumerWidget {
 class _NewsTab extends ConsumerWidget {
   const _NewsTab({
     required this.code,
-    required this.newsAsync,
     required this.strings,
   });
 
   final String code;
-  final AsyncValue<List<NewsArticleItem>> newsAsync;
   final AppStrings strings;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final newsAsync = ref.watch(stockNewsProvider(code));
     return newsAsync.when(
+      skipLoadingOnReload: true,
+      skipLoadingOnRefresh: true,
       loading: () => const Center(child: CircularProgressIndicator()),
       error: (e, _) => Center(child: Text('$e')),
       data: (news) {

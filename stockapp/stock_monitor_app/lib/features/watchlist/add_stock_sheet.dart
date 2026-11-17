@@ -7,6 +7,7 @@ import '../../core/models/watch_stock.dart';
 import '../../core/providers/etf_providers.dart';
 import '../../core/providers/stock_providers.dart';
 import '../../core/settings/app_strings.dart';
+import '../../core/storage/watchlist_storage.dart';
 
 class AddStockSheet extends ConsumerStatefulWidget {
   const AddStockSheet({super.key});
@@ -21,7 +22,8 @@ class _AddStockSheetState extends ConsumerState<AddStockSheet> {
   String? _indexName;
   AssetType _assetType = AssetType.stock;
   String? _error;
-  bool _loading = false;
+  bool _lookingUp = false;
+  bool _saving = false;
 
   @override
   void dispose() {
@@ -29,9 +31,12 @@ class _AddStockSheetState extends ConsumerState<AddStockSheet> {
     super.dispose();
   }
 
+  bool _isValidCode(String code) =>
+      code.length == 6 && int.tryParse(code) != null;
+
   Future<void> _lookup() async {
     final code = _controller.text.trim();
-    if (code.length != 6 || int.tryParse(code) == null) {
+    if (!_isValidCode(code)) {
       setState(() {
         _error = ref.read(appStringsProvider).isZh
             ? '请输入6位数字代码'
@@ -41,7 +46,7 @@ class _AddStockSheetState extends ConsumerState<AddStockSheet> {
       return;
     }
     setState(() {
-      _loading = true;
+      _lookingUp = true;
       _error = null;
     });
     try {
@@ -50,82 +55,91 @@ class _AddStockSheetState extends ConsumerState<AddStockSheet> {
       if (type == AssetType.etf) {
         final info = await client.fetchEtfInfo(code);
         if (info != null) {
+          if (!mounted) return;
           setState(() {
             _previewName = info.name;
             _indexName = info.indexName;
             _assetType = AssetType.etf;
-            _loading = false;
+            _lookingUp = false;
           });
           return;
         }
       }
       final quote = await client.fetchStockQuote(code);
+      if (!mounted) return;
       setState(() {
         _previewName = quote.name;
         _indexName = '';
         _assetType = type;
-        _loading = false;
-      });
-    } on EastmoneyException catch (e) {
-      setState(() {
-        _error = e.message;
-        _previewName = null;
-        _loading = false;
+        _lookingUp = false;
       });
     } catch (e) {
+      if (!mounted) return;
       setState(() {
-        _error = e.toString();
-        _previewName = null;
-        _loading = false;
+        _error = e is EastmoneyException
+            ? e.message
+            : (ref.read(appStringsProvider).isZh ? '查询名称失败' : 'Name lookup failed');
+        _lookingUp = false;
       });
     }
   }
 
   Future<void> _add() async {
     final code = _controller.text.trim();
-    if (_previewName == null) {
-      await _lookup();
-      if (_previewName == null) return;
+    if (!_isValidCode(code)) {
+      setState(() {
+        _error = ref.read(appStringsProvider).isZh
+            ? '请输入6位数字代码'
+            : 'Enter 6-digit code';
+      });
+      return;
     }
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
     try {
-      final existing = await WatchlistRepository.getByCodeWidget(ref, code);
+      final existing = await WatchlistStorage.getByCode(code);
       if (existing != null) {
-        setState(() {
-          _error = ref.read(appStringsProvider).alreadyInWatchlist;
-        });
+        if (mounted) {
+          setState(() {
+            _error = ref.read(appStringsProvider).alreadyInWatchlist;
+            _saving = false;
+          });
+        }
         return;
       }
-      final market = EastmoneyClient.marketFromCode(code);
+      final assetType =
+          _previewName == null ? AssetType.fromCode(code) : _assetType;
       await WatchlistRepository.save(
         ref,
         code: code,
-        name: _previewName!,
-        market: market,
-        assetType: _assetType,
+        name: _previewName ?? code,
+        market: EastmoneyClient.marketFromCodeOrDefault(code),
+        assetType: assetType,
         indexName: _indexName ?? '',
       );
-      if (_assetType == AssetType.etf) {
-        try {
-          final score = await refreshEtfScoreWithClient(
-            ref.read(eastmoneyClientProvider),
-            code,
-          );
-          ref.read(etfScoreMapProvider.notifier).upsert(score);
-        } catch (_) {}
-      }
       ref.invalidate(watchlistPayloadProvider);
       ref.invalidate(watchlistProvider);
       ref.invalidate(watchlistItemsProvider);
       ref.invalidate(etfWatchlistProvider);
       if (mounted) Navigator.pop(context, true);
     } catch (e) {
-      setState(() => _error = '$e');
+      if (mounted) {
+        setState(() {
+          _error = ref.read(appStringsProvider).isZh
+              ? '加入自选失败，请重试'
+              : 'Failed to add, please retry';
+          _saving = false;
+        });
+      }
     }
   }
 
   @override
   Widget build(BuildContext context) {
     final strings = ref.watch(appStringsProvider);
+    final busy = _lookingUp || _saving;
     return Padding(
       padding: EdgeInsets.only(
         left: 24,
@@ -144,8 +158,8 @@ class _AddStockSheetState extends ConsumerState<AddStockSheet> {
           const SizedBox(height: 8),
           Text(
             strings.isZh
-                ? '支持 A 股与场内 ETF（如 510300）'
-                : 'Supports A-shares and ETFs',
+                ? '输入6位代码即可加入，名称可稍后自动补全'
+                : 'Enter a 6-digit code to add. Name can be filled later.',
             style: Theme.of(context).textTheme.bodySmall,
           ),
           const SizedBox(height: 16),
@@ -155,7 +169,7 @@ class _AddStockSheetState extends ConsumerState<AddStockSheet> {
               labelText: strings.stockCode,
               hintText: strings.etfCodeHint,
               border: const OutlineInputBorder(),
-              suffixIcon: _loading
+              suffixIcon: _lookingUp
                   ? const Padding(
                       padding: EdgeInsets.all(12),
                       child: SizedBox(
@@ -166,7 +180,7 @@ class _AddStockSheetState extends ConsumerState<AddStockSheet> {
                     )
                   : IconButton(
                       icon: const Icon(Icons.search),
-                      onPressed: _lookup,
+                      onPressed: busy ? null : _lookup,
                     ),
             ),
             keyboardType: TextInputType.number,
@@ -195,8 +209,14 @@ class _AddStockSheetState extends ConsumerState<AddStockSheet> {
           ],
           const SizedBox(height: 20),
           FilledButton(
-            onPressed: _loading ? null : _add,
-            child: Text(strings.addStock),
+            onPressed: _saving ? null : _add,
+            child: _saving
+                ? const SizedBox(
+                    width: 20,
+                    height: 20,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : Text(strings.addStock),
           ),
         ],
       ),

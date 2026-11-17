@@ -9,6 +9,7 @@ import '../notifications/notification_service.dart';
 import '../settings/app_settings.dart';
 import '../storage/recommendation_cache_storage.dart';
 import '../api/watchlist_repository.dart';
+import '../api/eastmoney_client.dart';
 import 'stock_providers.dart';
 
 final localScanEngineProvider = Provider<LocalScanEngine>((ref) {
@@ -70,7 +71,9 @@ final stockProfileProvider =
     profile = StockProfile(code: code, name: code);
   }
 
-  final today = await ref.watch(todayRecommendationsProvider.future);
+  // 只读取已有推荐缓存，不 watch，避免扫描进度变化时把基本面整页重拉。
+  final today = ref.read(todayRecommendationsProvider).valueOrNull;
+  if (today == null) return profile;
   final cached = profileFromCode(code, today);
   return profile.copyWith(
     name: profile.name != code ? profile.name : cached.name,
@@ -146,7 +149,7 @@ Future<bool> addRecommendationToWatchlist(
 ) async {
   final existing = await WatchlistRepository.getByCodeWidget(ref, item.code);
   if (existing != null) return false;
-  final market = item.code.startsWith('6') ? 'SH' : 'SZ';
+  final market = EastmoneyClient.marketFromCodeOrDefault(item.code);
   await WatchlistRepository.save(
     ref,
     code: item.code,

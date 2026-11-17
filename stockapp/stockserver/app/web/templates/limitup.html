@@ -3,15 +3,21 @@
 {% block content %}
 <section class="hero">
   <div>
-    <h1>涨停观察榜</h1>
+    <h1>涨停观察榜 · 方案乙′</h1>
     <p class="muted">
       市值&gt;{{ data.cfg.min_market_cap_yi or 100 }}亿 · 涨停日信号 ·
       观察池主力/市值≥{{ '%.1f'|format((data.cfg.watch_flow_to_mcap or 0.005)*100) }}% ·
       重点池≥{{ '%.1f'|format((data.cfg.focus_flow_to_mcap or 0.008)*100) }}%
+      {% if data.cfg.focus_require_vol_band %}
+      且放量∈[{{ data.cfg.focus_vol_min or 1.2 }},{{ data.cfg.focus_vol_max or 1.8 }}]
+      {% endif %}
     </p>
     <p class="tiny">
-      入场：涨停次日最低价 · {{ data.cfg.forward_days or 10 }}日最高价目标≥{{ '%.0f'|format((data.cfg.target_ret or 0.1)*100) }}%
-      （底线{{ '%.0f'|format((data.cfg.floor_ret or 0.08)*100) }}%）· {{ data.updated_at or "尚未跑过" }}
+      入场：{{ data.cfg.entry_label or "低开买开盘，否则挂收盘价×0.98" }} ·
+      止盈≥{{ '%.0f'|format((data.cfg.target_ret or 0.05)*100) }}% ·
+      止损{{ '%.0f'|format((data.cfg.stop_loss_ret or -0.05)*100) }}% ·
+      最长{{ data.cfg.max_hold_days or 7 }}日
+      · {{ data.updated_at or "尚未跑过" }}
     </p>
   </div>
   <div class="meta">
@@ -19,6 +25,13 @@
     <a class="btn" href="/api/boards/limitup">JSON</a>
   </div>
 </section>
+
+{% if data.playbook or data.cfg.playbook %}
+<section>
+  <h2>交易流程</h2>
+  <p class="muted">{{ data.playbook or data.cfg.playbook }}</p>
+</section>
+{% endif %}
 
 <section>
   <h2>筛选统计</h2>
@@ -33,7 +46,7 @@
   {% endif %}
 </section>
 
-{% macro pool_table(title, rows) %}
+{% macro pool_table(title, rows, show_limit) %}
 <section>
   <h2>{{ title }}（{{ rows|length }}）</h2>
   {% if not rows %}
@@ -46,6 +59,7 @@
         <th>名称</th>
         <th>涨停日</th>
         <th>涨幅%</th>
+        {% if show_limit %}<th>涨停收</th><th>备用挂单价</th>{% endif %}
         <th>市值亿</th>
         <th>主力/市值</th>
         <th>放量比</th>
@@ -60,6 +74,10 @@
         <td>{{ s.name }}</td>
         <td>{{ s.signal_date }}</td>
         <td>{{ '%.2f'|format(s.signal_chg or 0) }}</td>
+        {% if show_limit %}
+        <td>{% if s.signal_close %}{{ '%.2f'|format(s.signal_close) }}{% else %}—{% endif %}</td>
+        <td>{% if s.limit_price %}{{ '%.2f'|format(s.limit_price) }}{% else %}—{% endif %}</td>
+        {% endif %}
         <td>{{ '%.0f'|format(s.market_cap_yi or 0) }}</td>
         <td>{{ '%.2f'|format((s.flow_to_mcap or 0)*100) }}%</td>
         <td>{{ '%.2f'|format(s.vol_ma_ratio or 0) }}</td>
@@ -73,6 +91,6 @@
 </section>
 {% endmacro %}
 
-{{ pool_table('重点池', data.focus or []) }}
-{{ pool_table('观察池', data.watch or []) }}
+{{ pool_table('重点池（方案乙′优先）', data.focus or [], true) }}
+{{ pool_table('观察池', data.watch or [], true) }}
 {% endblock %}

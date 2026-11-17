@@ -3,6 +3,43 @@
 常驻 Web 服务：公开行情 + 评分灯色 + 赛道轮动 + 预警。  
 **零付费数据源**（东方财富 A 股/ETF + 东财美股公开日K 代理）。
 
+## A形态月线监控（只做 A 股）
+
+独立服务，不改原来的 ETF 仪表盘。按月扫描「MACD 金叉 + DIF≤0 + 36 个月分位≤20%」，跟踪补仓、止损和到期，并推到手机。不下单。
+
+Mac、Linux 都用同一个脚本：
+
+```bash
+cd stockserver
+chmod +x scripts/run_apattern.sh scripts/run_apattern.command scripts/install_apattern_service.sh
+./scripts/run_apattern.sh
+```
+
+浏览器打开 http://127.0.0.1:8790/ （只监听本机）。Mac 也可以在访达里双击 `scripts/run_apattern.command`。
+
+开机自启：`./scripts/install_apattern_service.sh`（Linux 是 systemd 用户服务，macOS 是 launchd）。
+
+第一次要先把月线拉下来，否则没有信号。全市场大约五千只，可能要一小时，中断后重跑会接着下：
+
+```bash
+./scripts/run_apattern.sh backfill
+./scripts/run_apattern.sh scan
+./scripts/run_apattern.sh status
+```
+
+只试几只：`./scripts/run_apattern.sh backfill --codes 600436,000001`
+
+推送到手机（都是免费额度，配一个就能用）：
+
+1. 复制 `.env.apattern.example` 为 `.env.apattern`
+2. QQ 邮箱最省事：填授权码和收件人，手机装 QQ 邮箱。或填 PushPlus / Server酱 token 推到微信，也可以企业微信、钉钉、ntfy
+3. `./scripts/run_apattern.sh notify-test`，手机收到「A形态·推送测试」即通
+
+录入已经买下的半仓：`./scripts/run_apattern.sh open --code 600436 --date 2026-11-03 --price 48.5`  
+确认补仓或卖出也可以在网页上填实际成交价。
+
+口径按《A形态监控服务需求文档》：月线 MACD 用 `adjust=False` 且 `min_periods` 等于周期；分位是入场价相对前 36 根月收盘；补仓线 0.925P，止损线 0.9625P×0.85；到期月只平仓。未走完的月份只做观察预估，不当正式信号。主行情源是 baostock，连不上就改用东财公开接口（akshare 用的也是这一路，这里直接请求，避免装那个很重的包）。
+
 ## 快速启动（Linux / macOS）
 
 ```bash

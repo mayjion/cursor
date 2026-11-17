@@ -260,10 +260,15 @@ class AppStrings {
   String get signalDistribution => isZh ? '信号分布' : 'Signal distribution';
 
   String get settingsTitle => isZh ? '设置' : 'Settings';
-  String get serverSection => isZh ? '服务端连接' : 'Server';
+  String get localModeSection => isZh ? '运行模式' : 'Run mode';
+  String get localModeEnable => isZh ? '手机端自主运行' : 'Run on phone';
+  String get localModeSubtitle => isZh
+      ? '推荐、涨停观察榜、自选在手机后台完成后再刷新界面。默认开启；服务端仅作保留。'
+      : 'Picks, limit-up board and watchlist run on the phone; UI updates after jobs finish.';
+  String get serverSection => isZh ? '服务端连接（保留）' : 'Server (optional)';
   String get serverSubtitle => isZh
-      ? '同一局域网可自动搜索；否则请手动填写电脑 IP，端口默认 8787。首次连接需输入密码'
-      : 'Auto-discover on LAN, or enter PC IP (port 8787). Password required on first connect';
+      ? '关闭「手机端自主运行」后可对接局域网 stockserver。同一局域网可自动搜索，端口默认 8787。'
+      : 'Turn off on-device mode to use LAN stockserver.';
   String get serverEnable => isZh ? '使用 stockserver' : 'Use stockserver';
   String get serverHostLabel => isZh ? '服务端 IP / 主机名' : 'Server IP / host';
   String get serverHostHint => isZh

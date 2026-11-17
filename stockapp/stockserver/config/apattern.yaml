@@ -1,0 +1,53 @@
+# A形态月线监控。阈值写在代码里（app/apattern/rules.py），不要在这里改口径。
+# 推送密钥建议放在 .env.apattern，不要写进这个文件。
+
+server:
+  host: 127.0.0.1
+  port: 8790
+
+data:
+  # baostock：与回测同源的月线。失败时自动改走东财公开接口（akshare 所用的同一源，直接请求以免装超重依赖）。
+  source: baostock
+  db_path: data/apattern.db
+  history_start: "2005-01-01"
+  request_gap_ms: 250
+  max_retries: 3
+
+schedule:
+  timezone: Asia/Shanghai
+  # 次日早上跑「上一自然月已收盘」的扫描；若数据源能给出本月剩余交易日，月末 18:10 也会跑。
+  morning: "08:40"
+  evening: "18:10"
+  weekly_sync: "sat 08:10"
+  quiet_hours: "23:00-07:30"
+
+notify:
+  # 渠道在密钥非空时启用。yaml 里 enabled: false 且密钥只写在 yaml 中，则保持关闭。
+  # 环境变量里一旦写了密钥，就会打开对应渠道。
+  quiet_hours: "23:00-07:30"
+  email:
+    enabled: false
+    smtp_host: smtp.qq.com
+    smtp_port: 465
+    ssl: true
+    username: ""
+    password: ""
+    mail_from: ""
+    to: ""
+  pushplus:
+    enabled: false
+    token: ""
+  serverchan:
+    enabled: false
+    sendkey: ""
+  wecom:
+    enabled: false
+    webhook: ""
+  dingtalk:
+    enabled: false
+    webhook: ""
+    secret: ""
+  ntfy:
+    enabled: false
+    server: https://ntfy.sh
+    topic: ""

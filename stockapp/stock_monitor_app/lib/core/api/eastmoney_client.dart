@@ -12,6 +12,7 @@ import '../models/capital_flow_point.dart';
 import '../models/recommendation.dart';
 import '../models/stock_bar.dart';
 import '../models/stock_snapshot.dart';
+import 'quote_sources.dart';
 
 class EastmoneyException implements Exception {
   EastmoneyException(this.message);
@@ -27,7 +28,17 @@ class EastmoneyClient {
 
   final http.Client _client;
 
-  static const _maxRetries = 3;
+  static const _push2Hosts = [
+    'push2.eastmoney.com',
+    'push2delay.eastmoney.com',
+    '82.push2.eastmoney.com',
+    '83.push2.eastmoney.com',
+  ];
+  static const _push2HisHosts = [
+    'push2his.eastmoney.com',
+    '82.push2his.eastmoney.com',
+  ];
+
   /// 请求最小间隔（可在批量同步时临时调低）。
   static Duration minRequestGap = const Duration(milliseconds: 150);
   static DateTime? _lastRequestAt;
@@ -63,25 +74,37 @@ class EastmoneyClient {
     'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.8',
   };
 
-  /// 识别市场：A 股 + 场内 ETF。
+  /// 识别市场：A 股 + 场内 ETF。无法识别时抛出。
   static String marketFromCode(String code) {
-    if (code.length != 6) {
+    final c = code.trim().padLeft(6, '0');
+    if (c.length != 6 || int.tryParse(c) == null) {
       throw EastmoneyException('不支持的代码: $code');
     }
-    // 上交所 ETF
-    if (code.startsWith('51') ||
-        code.startsWith('56') ||
-        code.startsWith('58') ||
-        code.startsWith('6')) {
+    // 上交所 A 股 / 科创 / 上交所 ETF
+    if (c.startsWith('51') ||
+        c.startsWith('56') ||
+        c.startsWith('58') ||
+        c.startsWith('6')) {
       return 'sh';
     }
-    // 深交所 ETF / A 股
-    if (code.startsWith('15') ||
-        code.startsWith('0') ||
-        code.startsWith('3')) {
+    // 深交所 A 股 / 创业 / 深市 ETF，以及北交所（东财 secid 走 0.代码）
+    if (c.startsWith('15') ||
+        c.startsWith('0') ||
+        c.startsWith('3') ||
+        c.startsWith('4') ||
+        c.startsWith('8') ||
+        c.startsWith('9')) {
       return 'sz';
     }
     throw EastmoneyException('不支持的股票代码: $code');
+  }
+
+  static String marketFromCodeOrDefault(String code) {
+    try {
+      return marketFromCode(code);
+    } catch (_) {
+      return code.trim().startsWith('6') ? 'sh' : 'sz';
+    }
   }
 
   static bool isEtfCode(String code) {
@@ -124,6 +147,35 @@ class EastmoneyClient {
   Future<({String name, CapitalFlowDay? todayFlow})> fetchStockQuote(
     String code,
   ) async {
+    final errors = <Object>[];
+    try {
+      return await _fetchEastmoneyQuote(code);
+    } catch (e) {
+      errors.add(e);
+    }
+    try {
+      return _simpleQuoteToResult(code, await _fetchNeteaseQuote(code));
+    } catch (e) {
+      errors.add(e);
+    }
+    try {
+      return _simpleQuoteToResult(code, await _fetchTencentQuote(code));
+    } catch (e) {
+      errors.add(e);
+    }
+    try {
+      return _simpleQuoteToResult(code, await _fetchSinaQuote(code));
+    } catch (e) {
+      errors.add(e);
+    }
+    throw EastmoneyException(
+      '未能获取 $code 行情（东财/网易/腾讯/新浪均失败）: $errors',
+    );
+  }
+
+  Future<({String name, CapitalFlowDay? todayFlow})> _fetchEastmoneyQuote(
+    String code,
+  ) async {
     final secid = secidFromCode(code);
     final uri = Uri.parse('https://push2.eastmoney.com/api/qt/stock/get').replace(
       queryParameters: {
@@ -134,14 +186,97 @@ class EastmoneyClient {
         'ut': 'fa5fd1943c7b386f172d6893dbfba10b',
       },
     );
-    final resp = await _getJson(uri);
+    final resp = await _getJson(
+      uri,
+      timeout: const Duration(seconds: 6),
+      maxHosts: 2,
+    );
     final data = resp['data'] as Map<String, dynamic>?;
     if (data == null) {
       throw EastmoneyException('未获取到 $code 行情数据');
     }
-    final name = (data['f58'] as String?) ?? code;
+    final name = data['f58']?.toString() ?? code;
     final today = _todayFromQuote(code, data);
     return (name: name, todayFlow: today);
+  }
+
+  ({String name, CapitalFlowDay? todayFlow}) _simpleQuoteToResult(
+    String code,
+    SimpleQuote quote,
+  ) {
+    final date = _formatDate(DateTime.now());
+    CapitalFlowDay? today;
+    if (quote.price != null || quote.changePercent != null) {
+      today = CapitalFlowDay(
+        code: code,
+        tradeDate: date,
+        mainNetInflow: 0,
+        mainNetRatio: 0,
+        closePrice: quote.price,
+        changePercent: quote.changePercent,
+      );
+    }
+    return (name: quote.name.isNotEmpty ? quote.name : code, todayFlow: today);
+  }
+
+  Future<SimpleQuote> _fetchNeteaseQuote(String code) async {
+    final symbol = QuoteSources.neteaseSymbol(code);
+    final uri = Uri.parse('https://api.money.126.net/data/feed/$symbol,money.api');
+    final text = await _getText(
+      uri,
+      headers: {
+        ..._headers,
+        'Referer': 'https://money.163.com/',
+      },
+    );
+    final parsed = QuoteSources.parseNetease(text, code);
+    if (parsed == null) {
+      throw EastmoneyException('网易未返回 $code');
+    }
+    return parsed;
+  }
+
+  Future<SimpleQuote> _fetchTencentQuote(String code) async {
+    final symbol = QuoteSources.tencentSymbol(code);
+    final urls = [
+      'https://web.sqt.gtimg.cn/q=$symbol',
+      'https://qt.gtimg.cn/q=$symbol',
+    ];
+    Object? lastError;
+    for (final url in urls) {
+      try {
+        final text = await _getText(
+          Uri.parse(url),
+          headers: {
+            ..._headers,
+            'Referer': 'https://gu.qq.com/',
+          },
+        );
+        final parsed = QuoteSources.parseTencent(text, code);
+        if (parsed != null) return parsed;
+        lastError = EastmoneyException('腾讯空行情');
+      } catch (e) {
+        lastError = e;
+      }
+    }
+    throw EastmoneyException('腾讯未返回 $code: $lastError');
+  }
+
+  Future<SimpleQuote> _fetchSinaQuote(String code) async {
+    final symbol = QuoteSources.sinaSymbol(code);
+    final uri = Uri.parse('https://hq.sinajs.cn/list=$symbol');
+    final text = await _getText(
+      uri,
+      headers: {
+        ..._headers,
+        'Referer': 'https://finance.sina.com.cn/',
+      },
+    );
+    final parsed = QuoteSources.parseSina(text, code);
+    if (parsed == null) {
+      throw EastmoneyException('新浪未返回 $code');
+    }
+    return parsed;
   }
 
   Future<CapitalFlowDay?> fetchTodayCapitalFlow(String code) async {
@@ -219,12 +354,17 @@ class EastmoneyClient {
     return list;
   }
 
-  /// 日 K OHLCV。
+  /// 日 K OHLCV。东财失败时回退新浪。
   Future<List<StockBar>> fetchDailyBars(String code, {int limit = 126}) async {
-    final map = await _fetchKlineDetail(code, limit: limit, klt: '101');
-    final list = map.values.toList()
-      ..sort((a, b) => a.tradeDate.compareTo(b.tradeDate));
-    return list;
+    try {
+      final map = await _fetchKlineDetail(code, limit: limit, klt: '101');
+      if (map.isNotEmpty) {
+        final list = map.values.toList()
+          ..sort((a, b) => a.tradeDate.compareTo(b.tradeDate));
+        return list;
+      }
+    } catch (_) {}
+    return _fetchSinaDailyBars(code, limit: limit);
   }
 
   /// 周 K OHLCV。
@@ -394,30 +534,113 @@ class EastmoneyClient {
   Future<Map<String, dynamic>> _getJson(
     Uri uri, {
     Map<String, String>? headers,
+    Duration timeout = const Duration(seconds: 8),
+    int? maxHosts,
   }) async {
     Object? lastError;
-    for (var attempt = 0; attempt < _maxRetries; attempt++) {
+    var candidates = _urisToTry(uri);
+    if (maxHosts != null && candidates.length > maxHosts) {
+      candidates = candidates.take(maxHosts).toList();
+    }
+    for (final candidate in candidates) {
       try {
         await _throttle();
         final resp = await _client
-            .get(uri, headers: headers ?? _headers)
-            .timeout(const Duration(seconds: 20));
+            .get(candidate, headers: headers ?? _headers)
+            .timeout(timeout);
         if (resp.statusCode != 200) {
-          throw EastmoneyException('请求失败: ${resp.statusCode}');
+          lastError = EastmoneyException('请求失败: ${resp.statusCode}');
+          continue;
         }
         return _decodeJsonBody(resp.body);
-      } on EastmoneyException catch (e) {
-        lastError = e;
       } catch (e) {
         lastError = e;
       }
-      if (attempt < _maxRetries - 1) {
-        await Future<void>.delayed(Duration(milliseconds: 400 * (attempt + 1)));
-      }
     }
-    throw EastmoneyException(
-      '网络请求失败（已重试$_maxRetries次）: $lastError',
+    throw EastmoneyException('网络请求失败: $lastError');
+  }
+
+  Future<String> _getText(
+    Uri uri, {
+    Map<String, String>? headers,
+    Duration timeout = const Duration(seconds: 8),
+  }) async {
+    await _throttle();
+    final resp = await _client
+        .get(uri, headers: headers ?? _headers)
+        .timeout(timeout);
+    if (resp.statusCode != 200) {
+      throw EastmoneyException('请求失败: ${resp.statusCode}');
+    }
+    try {
+      return utf8.decode(resp.bodyBytes);
+    } catch (_) {
+      return resp.body;
+    }
+  }
+
+  static List<Uri> _urisToTry(Uri uri) {
+    final host = uri.host;
+    List<String>? pool;
+    if (host == 'push2.eastmoney.com' ||
+        host == 'push2delay.eastmoney.com' ||
+        host.endsWith('.push2.eastmoney.com')) {
+      pool = _push2Hosts;
+    } else if (host.contains('push2his')) {
+      pool = _push2HisHosts;
+    }
+    if (pool == null) return [uri];
+    final ordered = [host, ...pool.where((h) => h != host)];
+    return [for (final h in ordered) uri.replace(host: h)];
+  }
+
+  Future<List<StockBar>> _fetchSinaDailyBars(
+    String code, {
+    int limit = 126,
+  }) async {
+    final uri = Uri.parse(
+      'https://money.finance.sina.com.cn/quotes_service/api/json_v2.php/CN_MarketData.getKLineData',
+    ).replace(queryParameters: {
+      'symbol': QuoteSources.sinaSymbol(code),
+      'scale': '240',
+      'ma': 'no',
+      'datalen': '$limit',
+    });
+    final text = await _getText(
+      uri,
+      headers: {
+        ..._headers,
+        'Referer': 'https://finance.sina.com.cn/',
+      },
     );
+    final rows = jsonDecode(text);
+    if (rows is! List) return [];
+    final out = <StockBar>[];
+    double? prevClose;
+    for (final row in rows) {
+      if (row is! Map) continue;
+      final map = Map<String, dynamic>.from(row);
+      final dayRaw = '${map['day'] ?? map['date'] ?? ''}';
+      final close = _toDouble(map['close']);
+      if (dayRaw.isEmpty || close == null) continue;
+      final day = dayRaw.length >= 10 ? dayRaw.substring(0, 10) : dayRaw;
+      var chg = _toDouble(map['percent'] ?? map['change_pct']);
+      if (chg == null && prevClose != null && prevClose > 0) {
+        chg = (close / prevClose - 1) * 100;
+      }
+      out.add(StockBar(
+        code: code,
+        tradeDate: day,
+        open: _toDouble(map['open']),
+        close: close,
+        high: _toDouble(map['high']),
+        low: _toDouble(map['low']),
+        volume: _toDouble(map['volume']),
+        changePercent: chg,
+      ));
+      prevClose = close;
+    }
+    return out;
   }
 
   static Future<void> _throttle() {

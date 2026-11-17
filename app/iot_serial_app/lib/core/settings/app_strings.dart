@@ -138,6 +138,10 @@ class AppStrings {
   String get firmwareRemoteTokenRequired => isZh
       ? '远程 OTA 需要 Gitee Token。请配置 firmware_gitee_token.txt 后重新打包 APK。'
       : 'Remote OTA requires a Gitee token. Configure firmware_gitee_token.txt and rebuild the APK.';
+  String get firmwareAesKeyMissing => isZh
+      ? '当前安装包未注入固件解密密钥，无法解密内置/缓存的 .bin.enc。请用 ./encrypt_firmware_assets.sh 重新打包后安装。'
+      : 'This build has no firmware AES key; encrypted .bin.enc cannot be decrypted. Rebuild with ./encrypt_firmware_assets.sh.';
+
   String get firmwareRemoteTokenInvalid => isZh
       ? 'Gitee Token 无效或已过期。请在 Gitee 重新生成令牌并更新 firmware_gitee_token.txt 后重打 APK。'
       : 'Gitee token invalid or expired. Regenerate the token, update firmware_gitee_token.txt, and rebuild.';
