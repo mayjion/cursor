@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import socket
 import time
 from typing import Any, Protocol
 
@@ -259,7 +260,50 @@ class EastmoneySource:
 
     def trade_dates(self, start: str, end: str) -> list[str]:
         lines = self._kline("000001", start, "101", "80")
-        return [line.split(",")[0][:10] for line in lines if line]
+        return [line.split(",")[0][:10] for line in lines if start <= line.split(",")[0][:10] <= end]
+
+    def market_caps(self) -> dict[str, float]:
+        found: dict[str, float] = {}
+        page = 1
+        total = None
+        while page <= 80:
+            payload = self._get(
+                _CLIST,
+                {
+                    "pn": str(page),
+                    "pz": "100",
+                    "po": "1",
+                    "np": "1",
+                    "fltt": "2",
+                    "invt": "2",
+                    "fid": "f12",
+                    "fs": _A_SHARE_FS,
+                    "fields": "f12,f20",
+                    "ut": "fa5fd1943c7b386f172d6893dbfba10b",
+                },
+            )
+            data = payload.get("data") or {}
+            if total is None:
+                total = int(data.get("total") or 0)
+            diff = data.get("diff") or []
+            if isinstance(diff, dict):
+                diff = list(diff.values())
+            if not diff:
+                break
+            for item in diff:
+                if not isinstance(item, dict):
+                    continue
+                code = str(item.get("f12") or "").zfill(6)
+                cap = cap_yi_from_raw(item.get("f20"))
+                if is_a_share(code) and cap is not None:
+                    found[code] = cap
+            if total and page * 100 >= total:
+                break
+            if len(diff) < 100:
+                break
+            page += 1
+            time.sleep(0.12)
+        return found
 
 
 class BaostockSource:
@@ -273,6 +317,8 @@ class BaostockSource:
         self._login()
 
     def _login(self) -> None:
+        # baostock 的套接字默认会无限等待。上次全市场下载因此卡了两天，定时扫描也被跳过。
+        socket.setdefaulttimeout(30)
         result = self.bs.login()
         if getattr(result, "error_code", "1") != "0":
             raise RuntimeError(getattr(result, "error_msg", "baostock 登录失败"))
@@ -401,6 +447,154 @@ class BaostockSource:
             if len(row) >= 2 and row[1] == "1":
                 dates.append(row[0][:10])
         return dates
+
+
+def cap_yi_from_raw(value: object) -> float | None:
+    """东财总市值多半是元；大于等于 100 万就按元换成亿。腾讯行情本身就是亿。"""
+    try:
+        number = float(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return None
+    if number <= 0:
+        return None
+    if number >= 1_000_000:
+        number = number / 1e8
+    return number
+
+
+def parse_tencent_month(code: str, rows: list[Any], start: str, source: str) -> list[dict[str, Any]]:
+    """腾讯月线顺序：日期、开盘、收盘、最高、最低、成交量。"""
+    found: dict[str, dict[str, Any]] = {}
+    start_month = (start or "")[:7]
+    for row in rows:
+        if not isinstance(row, (list, tuple)) or len(row) < 5:
+            continue
+        trade_date = str(row[0])[:10]
+        month = trade_date[:7]
+        if len(month) < 7 or (start_month and month < start_month):
+            continue
+        try:
+            open_, close, high, low = (float(row[1]), float(row[2]), float(row[3]), float(row[4]))
+            volume = float(row[5]) if len(row) > 5 and row[5] not in ("", None) else None
+        except (TypeError, ValueError):
+            continue
+        if not sane_ohlc(open_, high, low, close):
+            continue
+        found[month] = {
+            "code": code,
+            "month": month,
+            "trade_date": trade_date,
+            "open": open_,
+            "high": high,
+            "low": low,
+            "close": close,
+            "volume": volume,
+            "adjust_flag": "qfq",
+            "source": source,
+            "is_complete": 0,
+        }
+    return [found[key] for key in sorted(found)]
+
+
+class TencentSource:
+    """腾讯前复权月线。东财和 baostock 都失败时用来把缺口补上。"""
+
+    name = "tencent"
+
+    def __init__(self) -> None:
+        self.client = httpx.Client(
+            headers={**_HEADERS, "Referer": "https://gu.qq.com/"},
+            timeout=20.0,
+            follow_redirects=True,
+        )
+
+    def close(self) -> None:
+        self.client.close()
+
+    def list_stocks(self) -> list[dict[str, Any]]:
+        return []
+
+    def _symbol(self, code: str) -> str:
+        return bs_code(code).replace(".", "")
+
+    def _rows(self, code: str, kind: str, count: int) -> list[list[Any]]:
+        symbol = self._symbol(code)
+        resp = self.client.get(
+            "https://web.ifzq.gtimg.cn/appstock/app/fqkline/get",
+            params={"param": f"{symbol},{kind},,,{count},qfq"},
+        )
+        resp.raise_for_status()
+        payload = resp.json()
+        node = ((payload.get("data") or {}).get(symbol) or {})
+        rows = node.get(f"qfq{kind}") or node.get(kind) or []
+        return [row for row in rows if isinstance(row, list)]
+
+    def monthly_bars(self, code: str, start: str) -> list[dict[str, Any]]:
+        return parse_tencent_month(code, self._rows(code, "month", 320), start, self.name)
+
+    def daily_bars(self, code: str, start: str) -> list[dict[str, Any]]:
+        lines = [",".join(str(item) for item in row[:6]) for row in self._rows(code, "day", 80)]
+        return parse_day_lines(lines, self.name)
+
+    def trade_dates(self, start: str, end: str) -> list[str]:
+        return [
+            bar["trade_date"]
+            for bar in self.daily_bars("000001", start)
+            if start <= bar["trade_date"] <= end
+        ]
+
+    def market_caps(self, codes: list[str]) -> dict[str, float]:
+        found: dict[str, float] = {}
+        symbols = [self._symbol(code) for code in codes if is_a_share(code)]
+        for offset in range(0, len(symbols), 60):
+            chunk = symbols[offset : offset + 60]
+            if not chunk:
+                continue
+            resp = self.client.get("https://qt.gtimg.cn/q=" + ",".join(chunk))
+            resp.raise_for_status()
+            text = resp.content.decode("gbk", "replace")
+            for line in text.splitlines():
+                if '="' not in line:
+                    continue
+                symbol = line.split("_", 1)[-1].split("=", 1)[0]
+                code = symbol[-6:]
+                body = line.split('="', 1)[1].rsplit('"', 1)[0]
+                parts = body.split("~")
+                raw = parts[45] if len(parts) > 45 and parts[45] else (parts[44] if len(parts) > 44 else "")
+                cap = _num(raw)
+                if cap and cap > 0:
+                    found[code] = cap
+            time.sleep(0.05)
+        return found
+
+
+def fetch_market_caps(extra_codes: list[str] | None = None) -> dict[str, float]:
+    """先用东财全市场总市值，缺的再用腾讯行情补。单位统一成亿元。"""
+    caps: dict[str, float] = {}
+    east: EastmoneySource | None = None
+    try:
+        east = EastmoneySource()
+        caps.update(east.market_caps())
+    except Exception as exc:  # noqa: BLE001
+        log.warning("东财总市值失败：%s", exc)
+    finally:
+        if east is not None:
+            east.close()
+    missing = [code for code in (extra_codes or []) if code not in caps]
+    if len(caps) >= 1000 and not missing:
+        return caps
+    if not missing and len(caps) < 1000:
+        return caps
+    backup: TencentSource | None = None
+    try:
+        backup = TencentSource()
+        caps.update(backup.market_caps(missing))
+    except Exception as exc:  # noqa: BLE001
+        log.warning("腾讯总市值失败：%s", exc)
+    finally:
+        if backup is not None:
+            backup.close()
+    return caps
 
 
 def open_source(prefer: str | None = None) -> BarSource:

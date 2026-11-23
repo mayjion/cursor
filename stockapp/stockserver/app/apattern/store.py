@@ -206,6 +206,9 @@ def init_db() -> None:
             );
             """
         )
+        columns = {str(row["name"]) for row in conn.execute("PRAGMA table_info(stocks)")}
+        if "market_cap_yi" not in columns:
+            conn.execute("ALTER TABLE stocks ADD COLUMN market_cap_yi REAL")
 
 
 def set_meta(key: str, value: str) -> None:
@@ -254,6 +257,22 @@ def upsert_stocks(rows: list[dict[str, Any]]) -> int:
             payload,
         )
     return len(payload)
+
+
+def set_market_caps(caps: dict[str, float]) -> None:
+    if not caps:
+        return
+    with connect() as conn:
+        conn.executemany(
+            "UPDATE stocks SET market_cap_yi=? WHERE code=?",
+            [(float(cap), code) for code, cap in caps.items()],
+        )
+
+
+def market_cap_map() -> dict[str, float]:
+    with connect() as conn:
+        rows = conn.execute("SELECT code, market_cap_yi FROM stocks WHERE market_cap_yi IS NOT NULL")
+        return {str(row["code"]): float(row["market_cap_yi"]) for row in rows}
 
 
 def mark_missing_listed(seen: list[str]) -> int:
@@ -448,6 +467,26 @@ def upsert_day_bars(code: str, bars: list[dict[str, Any]]) -> None:
         )
 
 
+def day_series() -> dict[str, list[dict[str, Any]]]:
+    """每只股票的日线，按日期从早到晚。只取选票要用的收盘和成交量。"""
+    grouped: dict[str, list[dict[str, Any]]] = {}
+    with connect() as conn:
+        rows = conn.execute(
+            "SELECT code, trade_date, close, volume FROM bars_day ORDER BY code, trade_date"
+        )
+        for row in rows:
+            grouped.setdefault(str(row["code"]), []).append(
+                {"trade_date": row["trade_date"], "close": row["close"], "volume": row["volume"]}
+            )
+    return grouped
+
+
+def latest_day_date() -> str:
+    with connect() as conn:
+        row = conn.execute("SELECT MAX(trade_date) AS day FROM bars_day").fetchone()
+    return str(row["day"] or "") if row else ""
+
+
 def first_day_open(code: str, month: str) -> dict[str, Any] | None:
     with connect() as conn:
         row = conn.execute(
@@ -589,6 +628,19 @@ def signal_snapshot(signal_id: int) -> dict[str, Any] | None:
     data["months"] = json.loads(data.pop("months_json"))
     data["closes"] = json.loads(data.pop("closes_json"))
     return data
+
+
+def list_signals_between(start: str, end: str) -> list[dict[str, Any]]:
+    with connect() as conn:
+        return _all(
+            conn,
+            """
+            SELECT * FROM signals
+            WHERE cross_month>=? AND cross_month<=?
+            ORDER BY cross_month, code
+            """,
+            (start, end),
+        )
 
 
 def list_signals(status: str = "", limit: int = 300) -> list[dict[str, Any]]:

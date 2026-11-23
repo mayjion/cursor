@@ -7,8 +7,16 @@ import pandas as pd
 import pytest
 
 from app.apattern.calendar_util import last_complete_month, quiet_until
-from app.apattern.indicators import is_golden_cross, macd_frame, percentile
-from app.apattern.messages import position_message
+from app.apattern.indicators import (
+    is_approaching_cross,
+    is_golden_cross,
+    is_pure_right_trend,
+    is_right_side_bounce,
+    is_short_right_trend,
+    macd_frame,
+    percentile,
+)
+from app.apattern.messages import daily_report, position_message
 from app.apattern.rules import (
     MACD_FAST,
     MACD_SIGNAL,
@@ -42,6 +50,69 @@ def test_golden_cross_requires_dif_below_zero() -> None:
     assert is_golden_cross(-0.2, -0.1, -0.05, -0.1)
     assert not is_golden_cross(-0.2, -0.1, 0.2, 0.1)
     assert not is_golden_cross(-0.05, -0.1, -0.02, -0.08)
+
+
+def test_approaching_cross_needs_a_halved_gap_below_zero() -> None:
+    assert is_approaching_cross(-0.20, -0.05, -0.12, -0.08)
+    assert not is_approaching_cross(-0.20, -0.05, -0.02, -0.08)
+    assert not is_approaching_cross(0.10, 0.20, 0.12, 0.18)
+
+
+def test_right_side_percentile_is_wider_than_the_watch_list() -> None:
+    from app.apattern.indicators import passes_percentile, passes_right_percentile
+
+    assert passes_percentile(20)
+    assert not passes_percentile(50)
+    assert passes_right_percentile(50)
+    assert not passes_right_percentile(50.1)
+
+
+def test_pure_right_trend_needs_rising_averages_close_to_the_line() -> None:
+    closes = [100 * (1.0018**i) for i in range(80)]
+    assert is_pure_right_trend(closes)
+    assert not is_pure_right_trend(list(reversed(closes)))
+    extended = closes[:-1] + [closes[-1] * 1.08]
+    assert not is_pure_right_trend(extended)
+
+
+def test_short_right_trend_needs_a_volume_breakout() -> None:
+    closes = [10.0] * 40 + [10.3, 10.8, 11.2, 11.8, 12.4]
+    quiet = [100.0] * 40
+    heavy = quiet + [400.0, 500.0, 450.0, 480.0, 520.0]
+    assert is_short_right_trend(closes, heavy)
+    assert not is_short_right_trend(closes, quiet + [100.0] * 5)
+    assert not is_pure_right_trend(closes)
+
+
+def test_right_side_bounce_requires_a_fresh_turn_near_the_low() -> None:
+    base = [10.0] * 11
+    assert is_right_side_bounce(11.5, 10.0, base + [11.5])
+    assert not is_right_side_bounce(9.6, 10.0, base + [9.6])
+    assert not is_right_side_bounce(13.0, 12.0, [10.0] + [13.0] * 11)
+
+
+def test_recent_months_and_small_cap() -> None:
+    from app.apattern.rules import cap_is_small, recent_months
+    from app.apattern.sources import cap_yi_from_raw, parse_tencent_month
+    from app.apattern.pipeline import choose_bars
+
+    assert recent_months("2026-10", 3) == ["2026-08", "2026-09", "2026-10"]
+    assert cap_is_small(49.9)
+    assert not cap_is_small(50)
+    assert not cap_is_small(None)
+    assert cap_yi_from_raw(5_000_000_000) == pytest.approx(50)
+    assert cap_yi_from_raw(18253.82) == pytest.approx(18253.82)
+    bars = parse_tencent_month(
+        "600519",
+        [["2026-09-30", "10", "11", "12", "9", "100"], ["2026-08-31", "9", "10", "11", "8", "90"]],
+        "2026-09-01",
+        "tencent",
+    )
+    assert [bar["month"] for bar in bars] == ["2026-09"]
+    assert bars[0]["close"] == 11
+    short = [{"month": "2026-01", "open": 1, "high": 2, "low": 1, "close": 1.5, "adjust_flag": "qfq"}]
+    longer = short + [{"month": "2026-02", "open": 1, "high": 2, "low": 1, "close": 1.6, "adjust_flag": "qfq"}]
+    assert choose_bars([[], short, longer]) == longer
 
 
 def test_percentile_is_share_of_prior_closes_at_or_below_price() -> None:
@@ -228,6 +299,30 @@ def test_position_does_not_use_price_from_before_entry(db) -> None:
     assert page.status_code == 200
     assert "130.50" in page.text
     assert "-1.5%" not in page.text
+
+
+def test_daily_report_uses_the_fixed_pick_template() -> None:
+    from app.apattern.messages import html_document
+
+    title, body = daily_report(
+        "2026-11-19",
+        "2026-10",
+        [{"name": "亨通光电", "code": "600487"}, {"name": "重复", "code": "600487"}, {"name": "没代码", "code": ""}],
+        pure=[{"name": "牧原股份", "code": "002714"}, {"name": "迈瑞医疗", "code": "300760"}],
+        shorts=[{"name": "常山北明", "code": "000158"}],
+    )
+    lines = body.splitlines()
+    assert title == "每日推荐 2026-11-19"
+    assert lines[:3] == ["STOCKAPP_PICKS v1", "date: 2026-11-19", "month: 2026-10"]
+    assert "可以买一半: 1" in lines
+    assert "600487|亨通光电" in lines
+    assert lines.index("纯右侧: 2") < lines.index("002714|牧原股份") < lines.index("300760|迈瑞医疗")
+    assert "短线右侧: 1" in lines
+    assert "000158|常山北明" in lines
+    assert "END_STOCKAPP_PICKS" in lines
+    page = html_document([(title, body)])
+    assert "<pre" in page
+    assert "002714|牧原股份" in page
 
 
 def test_home_page_renders(db) -> None:

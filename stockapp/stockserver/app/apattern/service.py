@@ -11,8 +11,8 @@ from typing import Any, Callable
 from app.apattern import notify, pipeline, positions, scanner, store
 from app.apattern.calendar_util import last_complete_month
 from app.apattern.config import ROOT, db_path
-from app.apattern.messages import data_message, test_message
-from app.apattern.rules import add_months
+from app.apattern.messages import daily_report, data_message, test_message
+from app.apattern.rules import add_months, cap_is_small
 
 log = logging.getLogger("apattern")
 _THREAD = threading.Lock()
@@ -143,10 +143,11 @@ def _months_due(complete: str, force: bool) -> list[str]:
     return months
 
 
-def _push(alerts: list[dict[str, Any]]) -> None:
+def _push(alerts: list[dict[str, Any]], *, immediate: bool = False) -> None:
     if alerts:
-        notify.push(alerts)
-    notify.flush()
+        notify.push(alerts, immediate=immediate)
+    if not immediate:
+        notify.flush()
 
 
 def confirm_awaiting() -> list[dict[str, Any]]:
@@ -157,28 +158,71 @@ def confirm_awaiting() -> list[dict[str, Any]]:
     pipeline.refresh_codes(codes, daily=True)
     alerts: list[dict[str, Any]] = []
     for row in store.list_awaiting():
-        alert, _watch = scanner.scan_code(str(row["code"]), str(row.get("name") or row["code"]), str(row["cross_month"]), None)
-        if alert:
-            alerts.append(alert)
+        found, _watch, _near = scanner.scan_code(
+            str(row["code"]), str(row.get("name") or row["code"]), str(row["cross_month"]), None
+        )
+        alerts.extend(found)
     return alerts
 
 
-def scan_only(month: str = "", force: bool = False) -> dict[str, Any]:
+def _listed(rows: list[dict[str, Any]], caps: dict[str, float]) -> list[dict[str, Any]]:
+    return [row for row in rows if not cap_is_small(caps.get(str(row.get("code") or "")))]
+
+
+def _fresh_row(row: dict[str, Any], month: str) -> bool:
+    if not month or str(row.get("cross_month") or "") != month:
+        return False
+    return scanner.still_fresh(str(row.get("code") or ""), month)
+
+
+def publish_daily_report() -> dict[str, Any]:
+    """用本地月线扫一遍，并写一封当天汇总。不占用下载锁，回填进行时也能发。"""
+    store.init_db()
+    day = store.now_iso()[:10]
+    month = store.get_meta("last_complete_month") or last_complete_month()
+    blocked = store.get_meta("scan_blocked") or ""
+    scanned: dict[str, Any] | None = None
+    if store.codes_with_history(36) and not blocked:
+        scanned = scan_only(month, force=True, immediate=True)
+        month = str(scanned.get("month") or month)
+    caps = store.market_cap_map()
+    confirmed = _listed(store.list_signals("confirmed", limit=300), caps)
+    confirmed_recent = [row for row in confirmed if _fresh_row(row, month)]
+    try:
+        day_state = pipeline.ensure_recent_days()
+        log.info("日线 %s", day_state)
+    except Exception as exc:  # noqa: BLE001
+        log.warning("日线更新失败，右侧名单用已入库的数据：%s", exc)
+    pure, shorts = scanner.right_side_picks()
+    title, body = daily_report(day, month, confirmed_recent, pure, shorts)
+    pushed = notify.push(
+        [{"kind": "digest", "title": title, "body": body, "dedupe_key": f"digest:{day}:v6"}],
+        immediate=True,
+    )
+    return {"day": day, "month": month, "scan": scanned, "push": pushed}
+
+
+def scan_only(month: str = "", force: bool = False, *, immediate: bool = False) -> dict[str, Any]:
     store.init_db()
     complete = month or store.get_meta("last_complete_month") or last_complete_month()
     if store.get_meta("scan_blocked") and not force:
         title, body = data_message(store.get_meta("scan_blocked"))
-        _push([{"kind": "data", "title": title, "body": body, "dedupe_key": f"data-block:{complete}"}])
+        _push(
+            [{"kind": "data", "title": title, "body": body, "dedupe_key": f"data-block:{complete}"}],
+            immediate=immediate,
+        )
         return {"status": "blocked", "month": complete}
     months = [month] if month else _months_due(complete, force)
     alerts: list[dict[str, Any]] = []
+    nears: list[dict[str, Any]] = []
     source = store.get_meta("data_source") or "local"
     for index, item in enumerate(months):
         result = scanner.scan_market(item, source, replace_watch=index == len(months) - 1)
         alerts.extend(result["alerts"])
+        nears = list(result.get("nears") or [])
     alerts.extend(positions.mark_month(complete if not month else month))
-    _push(alerts)
-    return {"status": "ok", "month": complete, "alerts": len(alerts)}
+    _push(alerts, immediate=immediate)
+    return {"status": "ok", "month": complete, "alerts": len(alerts), "nears": nears}
 
 
 def run_cycle(force: bool = False) -> dict[str, Any]:

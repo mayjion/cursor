@@ -21,7 +21,7 @@ def _hour_minute(spec: str) -> tuple[int, int]:
 def start() -> BackgroundScheduler:
     schedule = cfg().get("schedule") or {}
     zone = ZoneInfo(str(schedule.get("timezone") or "Asia/Shanghai"))
-    morning = _hour_minute(str(schedule.get("morning") or "08:40"))
+    nightly = _hour_minute(str(schedule.get("nightly") or "00:10"))
     evening = _hour_minute(str(schedule.get("evening") or "18:10"))
     weekly = str(schedule.get("weekly_sync") or "sat 08:10")
     week_day = weekly.split()[0] if " " in weekly.strip() else "sat"
@@ -29,10 +29,21 @@ def start() -> BackgroundScheduler:
 
     scheduler = BackgroundScheduler(timezone=zone)
     job_args = {"misfire_grace_time": 6 * 3600, "coalesce": True, "max_instances": 1}
+    def _nightly() -> None:
+        # 先更新行情，再扫描发信。汇总邮件不受 23:00–07:30 免打扰限制。
+        try:
+            service.guarded("nightly", lambda: service.run_cycle(False))
+        except Exception:
+            log.exception("夜间更新失败")
+        try:
+            service.publish_daily_report()
+        except Exception:
+            log.exception("每日报告失败")
+
     scheduler.add_job(
-        lambda: service.guarded("morning", lambda: service.run_cycle(False)),
-        CronTrigger(hour=morning[0], minute=morning[1], timezone=zone),
-        id="apattern-morning",
+        _nightly,
+        CronTrigger(hour=nightly[0], minute=nightly[1], timezone=zone),
+        id="apattern-nightly",
         replace_existing=True,
         **job_args,
     )
@@ -52,5 +63,5 @@ def start() -> BackgroundScheduler:
     )
     scheduler.add_job(notify.flush, "interval", minutes=15, id="apattern-flush", replace_existing=True, max_instances=1)
     scheduler.start()
-    log.info("定时任务已启动（上海时间 %s / %s，每周 %s）", morning, evening, weekly)
+    log.info("定时任务已启动（上海时间每晚 %s 扫描并发信，傍晚 %s，每周 %s）", nightly, evening, weekly)
     return scheduler

@@ -24,7 +24,7 @@ log = logging.getLogger("apattern")
 
 def _email(cfg: dict, title: str, body: str, cards: list[tuple[str, str]] | None = None) -> str:
     message = EmailMessage()
-    message["Subject"] = title
+    message["Subject"] = "每日推荐"
     message["From"] = cfg["mail_from"]
     message["To"] = cfg["to"]
     message.set_content(body)
@@ -158,8 +158,8 @@ def _deliver(rows: list[dict]) -> dict[str, str]:
     return results
 
 
-def push(items: list[dict]) -> dict[str, object]:
-    until = quiet_until(None, quiet_hours())
+def push(items: list[dict], *, immediate: bool = False) -> dict[str, object]:
+    until = None if immediate else quiet_until(None, quiet_hours())
     deliver_after = until.strftime("%Y-%m-%d %H:%M:%S") if until else None
     ids: list[int] = []
     for item in items:

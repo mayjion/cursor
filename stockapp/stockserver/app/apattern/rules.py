@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-PARAM_VERSION = "a-pattern-v1"
+PARAM_VERSION = "a-pattern-v2"
 
 # 月线 MACD(12, 26, 9)，EMA adjust=False 且 min_periods 等于 span。
 MACD_FAST = 12
@@ -12,11 +12,34 @@ MACD_SLOW = 26
 MACD_SIGNAL = 9
 PCT_WINDOW = 36
 PCT_MAX = 20.0
+RIGHT_PCT_MAX = 50.0
 ADD_MULT = 0.925
 BLEND_MULT = 0.9625  # (1 + 0.925) / 2
 STOP_MULT = 0.85
 HOLD_MONTHS = 12
 DEDUPE_MONTHS = 12
+RECENT_CROSS_MONTHS = 3
+MIN_MARKET_CAP_YI = 50.0
+# 右侧、底部刚抬头：当月收盘高于上月，且离近 12 个月最低收盘的涨幅不超过 20%。
+LIFT_MONTHS = 12
+MAX_LIFT = 0.20
+
+# 日线纯右侧：短中长均线都向上，收盘站在 60 日线上，但还贴着 20 日线。
+PURE_MA_FAST = 5
+PURE_MA_MID = 10
+PURE_MA_SLOW = 20
+PURE_MA_TREND = 60
+PURE_MIN_BARS = 65
+PURE_MIN_RET20 = 0.03
+PURE_MAX_RET20 = 0.15
+PURE_MIN_RET60 = 0.10
+PURE_MAX_EXT = 0.05
+
+# 日线短线右侧：收盘站上 5 日线，近 5 日放量突破前 20 日高点。20 日线可以还没拐头。
+SHORT_MIN_BARS = 25
+SHORT_MIN_RET5 = 0.06
+SHORT_MAX_EXT = 0.25
+SHORT_VOL_RATIO = 1.2
 
 # 到期月只平仓，不再在同一根月 K 上补仓。需求写的是持有满 12 个月月末收盘退出。
 DISCLAIMER = "仅供个人研究，不构成投资建议，不会自动下单。"
@@ -67,6 +90,18 @@ def months_apart(start: str, end: str) -> int:
     sy, sm = (int(part) for part in start.split("-"))
     ey, em = (int(part) for part in end.split("-"))
     return (ey - sy) * 12 + (em - sm)
+
+
+def recent_months(end: str, count: int = RECENT_CROSS_MONTHS) -> list[str]:
+    """含 end 在内、向前数 count 个自然月，按时间从早到晚。"""
+    return [add_months(end, -offset) for offset in range(count - 1, -1, -1)]
+
+
+def cap_is_small(cap_yi: float | None) -> bool:
+    """总市值未知不算小盘；只有明确小于 50 亿才不推送。"""
+    if cap_yi is None:
+        return False
+    return float(cap_yi) < MIN_MARKET_CAP_YI
 
 
 def add_months(month: str, offset: int) -> str:

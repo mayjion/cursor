@@ -7,6 +7,7 @@ import html
 from app.apattern.rules import DISCLAIMER
 
 _BADGES = (
+    ("快金叉", "#9a3412", "#fff7ed", "#fdba74"),
     ("先观察", "#b45309", "#fffbeb", "#fde68a"),
     ("先别买", "#1d4ed8", "#eff6ff", "#bfdbfe"),
     ("可以买一半", "#047857", "#ecfdf5", "#a7f3d0"),
@@ -63,7 +64,7 @@ def preview_message(row: dict) -> tuple[str, str]:
             ("DIF", _n(row.get("dif"), 2)),
             ("DEA", _n(row.get("dea"), 2)),
         ],
-        "分位不超过 20%，才算价格足够低。开盘价和收盘价可能差一截，所以现在还不能确认。",
+        "分位不超过 50%，才进入右侧选票。开盘价和收盘价可能差一截，所以现在还不能确认。",
     )
 
 
@@ -79,7 +80,7 @@ def entry_message(row: dict) -> tuple[str, str]:
             ("金叉月份", str(row.get("cross_month") or "—")),
             ("买入月份", str(row.get("entry_month") or "—")),
             ("开盘参考价", _money(row.get("theoretical_entry"))),
-            ("价格分位", f"{_n(row.get('pct_rank'), 1)}%（20% 以内才算便宜）"),
+            ("价格分位", f"{_n(row.get('pct_rank'), 1)}%（50% 以内才进入右侧选票）"),
             ("金叉月收盘", _money(row.get("signal_close"))),
             ("DIF", _n(row.get("dif"), 2)),
         ],
@@ -134,6 +135,126 @@ def position_message(kind: str, pos: dict, close: float, threshold: float, note:
             ("卖出参考", _money(threshold)),
         ],
         "高质仓不会中途止损；低质仓如果更早跌破止损线，你会先收到卖出提醒。",
+    )
+
+
+def _names(rows: list[dict], limit: int = 8) -> str:
+    parts = []
+    for row in rows[:limit]:
+        extras = []
+        pct = row.get("pct_rank")
+        if pct not in (None, ""):
+            extras.append(f"分位 {_n(pct, 1)}%")
+        gain = row.get("gain")
+        if gain not in (None, ""):
+            days = int(row.get("gain_days") or 20)
+            extras.append(f"近{days}日 {float(gain) * 100:+.1f}%")
+        extra = f"，{'，'.join(extras)}" if extras else ""
+        parts.append(f"{_name(row)}{extra}")
+    if not parts:
+        return "无"
+    if len(rows) > len(parts):
+        return "；".join(parts) + f"；另有 {len(rows) - len(parts)} 只"
+    return "；".join(parts)
+
+
+PICK_VERSION = "v1"
+PICK_GROUPS = ("可以买一半", "纯右侧", "短线右侧")
+
+
+def _pick_line(row: dict) -> str | None:
+    code = str(row.get("code") or "").strip()
+    if len(code) != 6 or not code.isdigit():
+        return None
+    name = str(row.get("name") or code).replace("|", " ").replace("\r", " ").replace("\n", " ").strip() or code
+    return f"{code}|{name}"
+
+
+def recommendation_text(day: str, month: str, groups: dict[str, list[dict]]) -> str:
+    """每日推荐的固定正文。APP 只解析 STOCKAPP_PICKS 与 END_STOCKAPP_PICKS 之间的行。
+
+    组名固定为「可以买一半」「纯右侧」「短线右侧」，顺序不变，没有票也保留「组名: 0」。
+    每只票一行：6 位代码、竖线、名称。同一组按代码排序。
+    """
+    lines = [
+        f"STOCKAPP_PICKS {PICK_VERSION}",
+        f"date: {day}",
+        f"month: {month}",
+    ]
+    for group in PICK_GROUPS:
+        picked: list[str] = []
+        seen: set[str] = set()
+        for row in groups.get(group) or []:
+            line = _pick_line(row)
+            if line is None:
+                continue
+            code = line.split("|", 1)[0]
+            if code in seen:
+                continue
+            seen.add(code)
+            picked.append(line)
+        picked.sort()
+        lines.append(f"{group}: {len(picked)}")
+        lines.extend(picked)
+    lines.extend(["END_STOCKAPP_PICKS", "", DISCLAIMER])
+    return "\n".join(lines)
+
+
+def daily_report(
+    day: str,
+    month: str,
+    confirmed: list[dict],
+    pure: list[dict] | None = None,
+    shorts: list[dict] | None = None,
+) -> tuple[str, str]:
+    body = recommendation_text(
+        day,
+        month,
+        {"可以买一半": confirmed, "纯右侧": pure or [], "短线右侧": shorts or []},
+    )
+    return f"每日推荐 {day}", body
+
+
+_STATUS = {
+    "confirmed": "可以买一半",
+    "awaiting_entry": "待开盘确认",
+    "rejected_pct": "分位不够，先别买",
+    "deduped": "12个月内重复",
+    "insufficient": "历史不足",
+}
+
+
+def recent_cross_message(month: str, rows: list[dict]) -> tuple[str, str]:
+    lines = []
+    for row in rows[:12]:
+        state = _STATUS.get(str(row.get("status") or ""), str(row.get("status") or "—"))
+        lines.append(f"{_name(row)}，{row.get('cross_month')} 金叉，{state}")
+    listed = "；".join(lines) if lines else "无"
+    more = f"还有 {len(rows) - len(lines)} 只。" if len(rows) > len(lines) else "以上就是全部。"
+    return letter(
+        f"近3个月金叉：{len(rows)} 只",
+        f"从 {month} 往前数 3 个月，这些股票的月线出现过金叉。总市值低于 50 亿的没有放进来。",
+        "「可以买一半」才考虑下单。「待开盘确认」和「分位不够」都先别买。",
+        [("统计到", month), ("数量", f"{len(rows)} 只"), ("名单", listed)],
+        more,
+    )
+
+
+def near_message(month: str, rows: list[dict]) -> tuple[str, str]:
+    lines = []
+    for row in rows[:8]:
+        gap = None
+        if row.get("dea") is not None and row.get("dif") is not None:
+            gap = float(row["dea"]) - float(row["dif"])
+        lines.append(f"{_name(row)}，分位 {_n(row.get('pct_rank'), 1)}%，还差 {_n(gap, 3)}")
+    listed = "；".join(lines) if lines else "名单见本机面板"
+    more = f"还有 {len(rows) - min(len(rows), 8)} 只，放在当天汇总邮件里。" if len(rows) > 8 else "完整名单也在当天汇总里。"
+    return letter(
+        f"即将金叉：{len(rows)} 只股票月线已经抬头",
+        f"{month} 这批股票收盘已经高于上个月，价格还离近 12 个月的低点不远，分位也在 50% 以内。DIF 仍在零轴下面，离 DEA 的距离比上个月至少缩短了一半，但还没金叉。",
+        "这是提前提醒，不是买入信号。先不要下单。真正可以考虑买的时候，邮件标题会写成「可以买一半」。",
+        [("数据月份", month), ("数量", f"{len(rows)} 只"), ("其中几只", listed)],
+        more + " 总市值低于 50 亿的没有放进来。",
     )
 
 
@@ -194,7 +315,10 @@ def test_message() -> tuple[str, str]:
 
 
 def html_document(cards: list[tuple[str, str]]) -> str:
-    body = "".join(_card_html(title, text) for title, text in cards)
+    if len(cards) == 1 and "STOCKAPP_PICKS" in cards[0][1]:
+        body = _picks_html(cards[0][1])
+    else:
+        body = "".join(_card_html(title, text) for title, text in cards)
     return (
         "<!DOCTYPE html><html><body style=\"margin:0;padding:0;background:#f5f5f4;\">"
         "<div style=\"max-width:560px;margin:0 auto;padding:20px 14px 28px;"
@@ -204,6 +328,15 @@ def html_document(cards: list[tuple[str, str]]) -> str:
         "<p style=\"margin:18px 4px 0;font-size:12px;line-height:1.6;color:#a8a29e;\">"
         f"{html.escape(DISCLAIMER)} 本机面板 http://127.0.0.1:8790/</p>"
         "</div></body></html>"
+    )
+
+
+def _picks_html(text: str) -> str:
+    return (
+        "<pre style=\"margin:0;padding:16px;white-space:pre-wrap;"
+        "font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;"
+        "font-size:14px;line-height:1.55;color:#1c1917;\">"
+        f"{html.escape(text)}</pre>"
     )
 
 

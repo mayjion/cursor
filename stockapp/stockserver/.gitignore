@@ -7,6 +7,7 @@ __pycache__/
 .ruff_cache/
 data/*.db
 data/*.db-*
+data/*.lock
 data/logs/
 *.egg-info/
 dist/

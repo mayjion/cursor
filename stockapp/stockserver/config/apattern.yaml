@@ -6,7 +6,7 @@ server:
   port: 8790
 
 data:
-  # baostock：与回测同源的月线。失败时自动改走东财公开接口（akshare 所用的同一源，直接请求以免装超重依赖）。
+  # 月线按 baostock、东财、腾讯的顺序补齐。一只源失败或月线不足 36 根，就换下一种。总市值同样先东财、缺的再用腾讯。
   source: baostock
   db_path: data/apattern.db
   history_start: "2005-01-01"
@@ -15,8 +15,8 @@ data:
 
 schedule:
   timezone: Asia/Shanghai
-  # 次日早上跑「上一自然月已收盘」的扫描；若数据源能给出本月剩余交易日，月末 18:10 也会跑。
-  morning: "08:40"
+  # 每天 00:10 跑一轮扫描并把结果发到邮箱，落在凌晨 0 点到早上 6 点之间。
+  nightly: "00:10"
   evening: "18:10"
   weekly_sync: "sat 08:10"
   quiet_hours: "23:00-07:30"
