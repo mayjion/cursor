@@ -37,9 +37,7 @@ class LimitupPipeline {
         '筛选 ${cand.code} ${cand.name}（${i + 1}/$total）',
       );
       try {
-        final bars = await _collectors.fetchBars(cand.code, limit: 40);
-        await Future<void>.delayed(gap);
-        final flows = await _collectors.fetchFlows(cand.code, limit: 30);
+        final bars = await _collectors.fetchBars(cand.code, limit: 1400);
         await Future<void>.delayed(gap);
 
         int? sigIdx;
@@ -54,7 +52,6 @@ class LimitupPipeline {
           rejected.add({
             'code': cand.code,
             'name': cand.name,
-            'market_cap_yi': cand.marketCapYi,
             'reason': '近端K线无涨停',
             'signal_chg': cand.changePct,
           });
@@ -62,35 +59,28 @@ class LimitupPipeline {
           continue;
         }
 
-        final ev = evaluateLimitupBar(
-          code: cand.code,
-          name: cand.name,
-          marketCapYi: cand.marketCapYi ?? 0,
-          bars: bars,
-          flows: flows,
-          cfg: cfg,
-          signalIndex: sigIdx,
-        );
+        final decision = fiveYearPercentile(bars, sigIdx);
         final row = {
-          ...ev.toJson(),
+          'code': cand.code,
+          'name': cand.name,
+          'signal_date': decision['signal_date'],
+          'signal_chg': cand.changePct,
+          'signal_close': decision['close'],
+          'pct': decision['pct'],
+          'bars': decision['bars'],
+          'reason': decision['reason'],
+          'rule_version': 'LIMITUP-PUSH-1.0',
           'price': cand.price,
           'source': cand.source,
+          'pool': decision['ok'] == true ? 'low_percentile' : null,
+          'ok': decision['ok'] == true,
         };
-        if (ev.ok && ev.pool == 'focus') {
+        if (decision['ok'] == true) {
           focus.add(row);
-        } else if (ev.ok && ev.pool == 'watch') {
-          watch.add(row);
         } else {
-          rejected.add({
-            'code': cand.code,
-            'name': cand.name,
-            'market_cap_yi': cand.marketCapYi,
-            'reason': ev.reason,
-            'signal_chg': ev.signalChg,
-            'flow_to_mcap': ev.flowToMcap,
-            'vol_ma_ratio': ev.volMaRatio,
-          });
-          failReasons[ev.reason] = (failReasons[ev.reason] ?? 0) + 1;
+          rejected.add(row);
+          final reason = '${decision['reason'] ?? '未通过'}';
+          failReasons[reason] = (failReasons[reason] ?? 0) + 1;
         }
       } catch (e) {
         rejected.add({
@@ -107,12 +97,8 @@ class LimitupPipeline {
     }
 
     focus.sort(
-      (a, b) => ((b['score'] as num?)?.toDouble() ?? 0)
-          .compareTo((a['score'] as num?)?.toDouble() ?? 0),
-    );
-    watch.sort(
-      (a, b) => ((b['score'] as num?)?.toDouble() ?? 0)
-          .compareTo((a['score'] as num?)?.toDouble() ?? 0),
+      (a, b) => ((a['pct'] as num?)?.toDouble() ?? 999)
+          .compareTo((b['pct'] as num?)?.toDouble() ?? 999),
     );
 
     final now = DateTime.now();

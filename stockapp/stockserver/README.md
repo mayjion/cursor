@@ -87,7 +87,9 @@ docker compose up -d --build
 - `config/etf_universe.yaml` — ETF 池与因子（`public` / `proxy` / `stub`）
 - `config/settings.yaml` — 端口、限频、缓存 TTL
 - `config/events.yaml` — 手工事件（并入预警）
-- `config/stock_screen.yaml` — A 股初选：所有权信号（增持/回购/大股东增持）∩ 研报上行 ∩ 综合估值（PE/增速/PB/PEG）
+- `选股方案_V1.0.md` — 现行选股定义。价值股 `VALUE-SCREEN-1.6`：每天 0 点起筛全部 A 股。多年窗口用年报；最新一季或半年报用来挡住年报之后已经变坏的盈利。缺数且现有数据否决不了的进待观察。每日推送最多 20 只。涨停推送 `LIMITUP-PUSH-1.0`：只推近 5 年分位 ≤ 20%。线上代码在按该文档改完之前，仍跑下面两份旧配置。
+- `config/stock_screen.yaml` — 旧初选：所有权信号 ∩ 研报上行 ∩ 综合估值分。不再加门槛。
+- `config/limitup_board.yaml` — 旧涨停榜：市值、主力、放量、观察池/重点池。不再加门槛。
 
 ## 数据策略
 

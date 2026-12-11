@@ -9,6 +9,7 @@ from app.apattern import store
 from app.apattern.indicators import (
     is_approaching_cross,
     is_golden_cross,
+    is_main_force_surge,
     is_pure_right_trend,
     is_right_side_bounce,
     is_short_right_trend,
@@ -22,6 +23,7 @@ from app.apattern.rules import (
     DEDUPE_MONTHS,
     LIFT_MONTHS,
     PARAM_VERSION,
+    SURGE_MIN_CHG,
     add_months,
     cap_is_small,
     months_apart,
@@ -369,6 +371,48 @@ def right_side_picks() -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     pure.sort(key=lambda row: (-float(row["cap"]), row["code"]))
     short.sort(key=lambda row: (-float(row["gain"]), row["code"]))
     return pure, short
+
+
+def main_force_picks() -> list[dict[str, Any]]:
+    """最新交易日大涨、并且主力净流入明显。北交所、ST、退市和总市值低于 50 亿的不进名单。"""
+    from app.apattern.sources import fetch_main_flows
+
+    names = store.stock_map()
+    caps = store.market_cap_map()
+    series = store.day_series()
+    newest = max((bars[-1]["trade_date"] for bars in series.values() if bars), default="")
+    candidates: list[tuple[str, str, float, float]] = []
+    for code, bars in series.items():
+        if len(bars) < 2 or not newest or str(bars[-1]["trade_date"]) != newest:
+            continue
+        info = names.get(code) or {}
+        if info.get("status") == "absent" or code.startswith(("4", "8", "92")):
+            continue
+        name = str(info.get("name") or code)
+        cap = caps.get(code)
+        if cap is None or cap_is_small(cap) or _blocked_name(name) or store.flag_reason(code):
+            continue
+        close = float(bars[-1]["close"] or 0)
+        prev = float(bars[-2]["close"] or 0)
+        if prev <= 0 or close <= 0:
+            continue
+        change = close / prev - 1.0
+        if change < SURGE_MIN_CHG:
+            continue
+        candidates.append((code, name, float(cap), change))
+    picked: list[dict[str, Any]] = []
+    flows = fetch_main_flows([code for code, _name, _cap, _change in candidates], newest)
+    for code, name, cap, change in candidates:
+        flow = flows.get(code)
+        if not flow or str(flow.get("date") or "") != newest:
+            continue
+        flow_yi = float(flow["flow_yi"])
+        flow_to_cap = flow_yi / cap if cap else 0.0
+        if not is_main_force_surge(change, float(flow["flow_ratio"]), flow_to_cap):
+            continue
+        picked.append({"code": code, "name": name, "cap": cap, "change": change})
+    picked.sort(key=lambda item: (-float(item["change"]), item["code"]))
+    return picked
 
 
 def _ensure_caps() -> dict[str, float]:

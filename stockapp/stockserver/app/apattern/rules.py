@@ -41,6 +41,11 @@ SHORT_MIN_RET5 = 0.06
 SHORT_MAX_EXT = 0.25
 SHORT_VOL_RATIO = 1.2
 
+# 主力大涨：当日涨幅至少 7%，超大单净流入占成交额至少 20%，并且达到总市值的 1%。
+SURGE_MIN_CHG = 0.07
+SURGE_MIN_FLOW_RATIO = 0.20
+SURGE_MIN_FLOW_TO_CAP = 0.01
+
 # 到期月只平仓，不再在同一根月 K 上补仓。需求写的是持有满 12 个月月末收盘退出。
 DISCLAIMER = "仅供个人研究，不构成投资建议，不会自动下单。"
 

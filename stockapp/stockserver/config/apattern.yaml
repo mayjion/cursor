@@ -15,8 +15,8 @@ data:
 
 schedule:
   timezone: Asia/Shanghai
-  # 每天 00:10 跑一轮扫描并把结果发到邮箱，落在凌晨 0 点到早上 6 点之间。
-  nightly: "00:10"
+  # 每个交易日 16:00 收盘后选票并发信，不在凌晨跑。
+  after_close: "mon-fri 16:00"
   evening: "18:10"
   weekly_sync: "sat 08:10"
   quiet_hours: "23:00-07:30"

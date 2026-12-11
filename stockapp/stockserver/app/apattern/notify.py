@@ -22,9 +22,13 @@ from app.apattern.messages import html_document
 log = logging.getLogger("apattern")
 
 
+def mail_subject(body: str) -> str:
+    return "每日推荐"
+
+
 def _email(cfg: dict, title: str, body: str, cards: list[tuple[str, str]] | None = None) -> str:
     message = EmailMessage()
-    message["Subject"] = "每日推荐"
+    message["Subject"] = mail_subject(body)
     message["From"] = cfg["mail_from"]
     message["To"] = cfg["to"]
     message.set_content(body)
@@ -121,8 +125,15 @@ _SENDERS = {
 }
 
 
-def send_all(title: str, body: str, cards: list[tuple[str, str]] | None = None) -> dict[str, str]:
+def send_all(
+    title: str,
+    body: str,
+    cards: list[tuple[str, str]] | None = None,
+    only: tuple[str, ...] | None = None,
+) -> dict[str, str]:
     channels = notify_channels()
+    if only is not None:
+        channels = {name: cfg for name, cfg in channels.items() if name in only}
     if not channels:
         return {"local": "ok"}
     results: dict[str, str] = {}
@@ -151,9 +162,27 @@ def _batch_text(rows: list[dict]) -> tuple[str, str]:
 def _deliver(rows: list[dict]) -> dict[str, str]:
     if not rows:
         return {}
+    email_only = {"etf": "每日推荐", "early": "每日推荐", "bundle": "每日推荐"}
+    special = [row for row in rows if str(row.get("kind") or "") in email_only]
+    other_rows = [row for row in rows if str(row.get("kind") or "") not in email_only]
+    results: dict[str, str] = {}
+    if other_rows:
+        results.update(_deliver_batch(other_rows, only=None))
+    for row in special:
+        sent = _deliver_batch([row], only=("email",))
+        results.update(sent)
+        if sent.get("email") == "ok" or sent.get("local") == "ok":
+            continue
+        kind = str(row.get("kind") or "")
+        log.warning("%s邮件未发出 %s", email_only.get(kind, "报告"), sent)
+        store.mark_unsent([int(row["id"])])
+    return results
+
+
+def _deliver_batch(rows: list[dict], only: tuple[str, ...] | None) -> dict[str, str]:
     title, body = _batch_text(rows)
     cards = [(str(row["title"]), str(row["body"])) for row in rows]
-    results = send_all(title, body, cards)
+    results = send_all(title, body, cards, only=only)
     store.mark_sent([int(row["id"]) for row in rows], json.dumps(results, ensure_ascii=False))
     return results
 

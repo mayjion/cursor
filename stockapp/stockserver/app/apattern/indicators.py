@@ -24,6 +24,9 @@ from app.apattern.rules import (
     PURE_MIN_RET60,
     RIGHT_PCT_MAX,
     SHORT_MAX_EXT,
+    SURGE_MIN_CHG,
+    SURGE_MIN_FLOW_RATIO,
+    SURGE_MIN_FLOW_TO_CAP,
     SHORT_MIN_BARS,
     SHORT_MIN_RET5,
     SHORT_VOL_RATIO,
@@ -124,6 +127,17 @@ def is_pure_right_trend(closes: list[float]) -> bool:
         and PURE_MIN_RET20 - 1e-12 <= ret20 <= PURE_MAX_RET20 + 1e-12
         and ret60 >= PURE_MIN_RET60 - 1e-12
         and extension <= PURE_MAX_EXT + 1e-12
+    )
+
+
+def is_main_force_surge(change: float, flow_ratio: float, flow_to_cap: float) -> bool:
+    """当日涨幅大，并且主力净流入相对成交额和总市值都明显。"""
+    if not all(math.isfinite(value) for value in (change, flow_ratio, flow_to_cap)):
+        return False
+    return (
+        change >= SURGE_MIN_CHG - 1e-12
+        and flow_ratio >= SURGE_MIN_FLOW_RATIO - 1e-12
+        and flow_to_cap >= SURGE_MIN_FLOW_TO_CAP - 1e-12
     )
 
 

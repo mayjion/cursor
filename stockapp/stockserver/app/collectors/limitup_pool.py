@@ -36,6 +36,7 @@ async def fetch_zt_pool_candidates(
     trade_date: str | None = None,
     pagesize: int = 200,
     min_market_cap_yi: float = 100.0,
+    exclude_bj: bool = True,
 ) -> list[dict[str, Any]]:
     """东财涨停池；失败则回退 clist 大涨票。"""
     day = (trade_date or datetime.now().strftime("%Y%m%d")).replace("-", "")
@@ -66,12 +67,12 @@ async def fetch_zt_pool_candidates(
                 continue
             if "ST" in name.upper():
                 continue
-            if code.startswith(("4", "8")):
+            if exclude_bj and code.startswith(("4", "8", "92")):
                 continue
             # zsz=总市值（元）常见字段；没有则后面用 clist 补
             mcap = _f(row.get("zsz")) or _f(row.get("tshare"))
             mcap_yi = (mcap / 1e8) if mcap and mcap > 1e6 else None
-            if mcap_yi is not None and mcap_yi < min_market_cap_yi:
+            if min_market_cap_yi > 0 and mcap_yi is not None and mcap_yi < min_market_cap_yi:
                 continue
             out.append(
                 {
@@ -88,6 +89,8 @@ async def fetch_zt_pool_candidates(
         out = []
 
     if out:
+        if min_market_cap_yi <= 0:
+            return out
         # 补市值：对缺失的再拉一页 clist 大市值对照
         need = [r for r in out if r.get("market_cap_yi") is None]
         if need:

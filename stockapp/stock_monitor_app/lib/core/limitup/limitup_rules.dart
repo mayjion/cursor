@@ -8,7 +8,67 @@ bool isLimitUp(double chg, String code) {
       c.startsWith('689')) {
     return chg >= 19.5;
   }
+  if (c.startsWith('4') || c.startsWith('8') || c.startsWith('92')) {
+    return chg >= 29.5;
+  }
   return chg >= 9.7;
+}
+
+/// 近 5 年前复权收盘分位。不超过 20 才推送。历史不够则不推。
+Map<String, dynamic> fiveYearPercentile(
+  List<Map<String, dynamic>> bars,
+  int signalIndex,
+) {
+  if (signalIndex < 0 || signalIndex >= bars.length) {
+    return {'ok': false, 'reason': '信号日索引无效', 'pct': null, 'bars': 0};
+  }
+  final sig = bars[signalIndex];
+  final rawDay = '${sig['trade_date'] ?? sig['date'] ?? ''}'.substring(0, 10);
+  final close = (sig['close'] as num?)?.toDouble();
+  final end = DateTime.tryParse(rawDay);
+  if (end == null || close == null || close <= 0) {
+    return {'ok': false, 'reason': '涨停价无效', 'pct': null, 'bars': 0};
+  }
+  var month = end.month - 11;
+  var year = end.year - 4;
+  if (month <= 0) {
+    month += 12;
+    year -= 1;
+  }
+  final earliest = DateTime(year, month, end.day.clamp(1, 28));
+  final windowStart = DateTime(end.year - 5, end.month, end.day.clamp(1, 28));
+  final closes = <double>[];
+  DateTime? first;
+  for (final bar in bars.take(signalIndex)) {
+    final raw = '${bar['trade_date'] ?? bar['date'] ?? ''}';
+    final day = DateTime.tryParse(raw.length >= 10 ? raw.substring(0, 10) : raw);
+    final price = (bar['close'] as num?)?.toDouble();
+    if (day == null || price == null || price <= 0) continue;
+    if (day.isBefore(windowStart) || !day.isBefore(end)) continue;
+    closes.add(price);
+    if (first == null || day.isBefore(first)) first = day;
+  }
+  if (first == null || first.isAfter(earliest) || closes.length < 900) {
+    return {
+      'ok': false,
+      'reason': '近 5 年收盘不足',
+      'pct': null,
+      'bars': closes.length,
+      'close': close,
+      'signal_date': rawDay,
+    };
+  }
+  final below = closes.where((item) => item <= close).length;
+  final pct = below / closes.length * 100;
+  final ok = pct <= 20.0 + 1e-8;
+  return {
+    'ok': ok,
+    'reason': ok ? 'ok' : '分位${pct.toStringAsFixed(1)}%>20%',
+    'pct': double.parse(pct.toStringAsFixed(2)),
+    'bars': closes.length,
+    'close': close,
+    'signal_date': rawDay,
+  };
 }
 
 double? pullbackLimitPrice(double? signalClose, {LimitupConfig cfg = limitupConfig}) {

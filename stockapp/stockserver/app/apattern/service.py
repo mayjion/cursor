@@ -11,6 +11,8 @@ from typing import Any, Callable
 from app.apattern import notify, pipeline, positions, scanner, store
 from app.apattern.calendar_util import last_complete_month
 from app.apattern.config import ROOT, db_path
+from app.apattern.early_report import publish as publish_early_track
+from app.apattern.industry_report import publish as publish_etf_report
 from app.apattern.messages import daily_report, data_message, test_message
 from app.apattern.rules import add_months, cap_is_small
 
@@ -175,8 +177,8 @@ def _fresh_row(row: dict[str, Any], month: str) -> bool:
     return scanner.still_fresh(str(row.get("code") or ""), month)
 
 
-def publish_daily_report() -> dict[str, Any]:
-    """用本地月线扫一遍，并写一封当天汇总。不占用下载锁，回填进行时也能发。"""
+def build_daily_report() -> tuple[str, str, dict[str, Any]]:
+    """用本地月线扫一遍，返回当天个股正文，不发信。"""
     store.init_db()
     day = store.now_iso()[:10]
     month = store.get_meta("last_complete_month") or last_complete_month()
@@ -194,12 +196,58 @@ def publish_daily_report() -> dict[str, Any]:
     except Exception as exc:  # noqa: BLE001
         log.warning("日线更新失败，右侧名单用已入库的数据：%s", exc)
     pure, shorts = scanner.right_side_picks()
-    title, body = daily_report(day, month, confirmed_recent, pure, shorts)
-    pushed = notify.push(
-        [{"kind": "digest", "title": title, "body": body, "dedupe_key": f"digest:{day}:v6"}],
+    surges = scanner.main_force_picks()
+    title, body = daily_report(day, month, confirmed_recent, pure, shorts, surges)
+    return title, body, {"day": day, "month": month, "scan": scanned}
+
+
+def publish_daily_report() -> dict[str, Any]:
+    """个股、行业 ETF、前夜赛道合成一封，主题为每日推荐。"""
+    title, stock_body, meta = build_daily_report()
+    pushed = _push_combined(stock_body, f"bundle:{meta['day']}")
+    return {**meta, "title": title, "push": pushed}
+
+
+def bundle_already_sent(day: str = "") -> bool:
+    stamp = day or store.now_iso()[:10]
+    with store.connect() as conn:
+        row = conn.execute("SELECT 1 FROM notifications WHERE dedupe_key=?", (f"bundle:{stamp}",)).fetchone()
+    return row is not None
+
+
+def publish_saved_bundle(stock_body: str, dedupe_key: str) -> dict[str, Any]:
+    """用已经生成的个股正文，配上当前的 ETF 和前夜赛道，发一封。"""
+    return {"day": store.now_iso()[:10], "push": _push_combined(stock_body, dedupe_key)}
+
+
+def _push_combined(stock_body: str, dedupe_key: str) -> dict[str, object]:
+    from app.apattern.early_report import compose as compose_early
+    from app.apattern.messages import combine_reports
+    from app.value_screen.store import load_latest_run
+
+    run = load_latest_run() or {}
+    value_body = str(run.get("notice") or "价值筛选尚未跑过。规则 VALUE-SCREEN-1.6。")
+    body = combine_reports(stock_body, publish_etf_report_body(), compose_early(), value_body)
+    return notify.push(
+        [{"kind": "bundle", "title": "每日推荐", "body": body, "dedupe_key": dedupe_key}],
         immediate=True,
     )
-    return {"day": day, "month": month, "scan": scanned, "push": pushed}
+
+
+def publish_etf_report_body() -> str:
+    from app.apattern.industry_report import compose as compose_etf
+
+    return compose_etf()
+
+
+def publish_industry_report() -> dict[str, Any]:
+    """单独发行业 ETF。定时任务走合并信，主题同样是每日推荐。"""
+    return {"day": store.now_iso()[:10], "push": publish_etf_report()}
+
+
+def publish_early_report() -> dict[str, Any]:
+    """单独发前夜赛道。定时任务走合并信，主题同样是每日推荐。"""
+    return {"day": store.now_iso()[:10], "push": publish_early_track()}
 
 
 def scan_only(month: str = "", force: bool = False, *, immediate: bool = False) -> dict[str, Any]:

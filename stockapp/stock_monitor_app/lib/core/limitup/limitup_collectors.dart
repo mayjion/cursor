@@ -105,12 +105,13 @@ class LimitupCollectors {
         final name = '${row['n'] ?? ''}';
         if (code.length != 6 || int.tryParse(code) == null) continue;
         if (name.toUpperCase().contains('ST')) continue;
-        if (code.startsWith('4') || code.startsWith('8')) continue;
         final mcap = (row['zsz'] as num?)?.toDouble() ??
             (row['tshare'] as num?)?.toDouble();
         double? yi;
         if (mcap != null && mcap > 1e6) yi = mcap / 1e8;
-        if (yi != null && yi < cfg.minMarketCapYi) continue;
+        if (cfg.minMarketCapYi > 0 && yi != null && yi < cfg.minMarketCapYi) {
+          continue;
+        }
         out.add(
           LimitupCandidate(
             code: code,
@@ -188,8 +189,10 @@ class LimitupCollectors {
         final chg = (row['f3'] as num?)?.toDouble() ?? 0;
         final mcap = (row['f20'] as num?)?.toDouble();
         if (code.length != 6 || name.toUpperCase().contains('ST')) continue;
-        if (code.startsWith('4') || code.startsWith('8')) continue;
-        if (mcap == null || mcap < cfg.minMarketCapYi * 1e8) continue;
+        if (cfg.minMarketCapYi > 0 &&
+            (mcap == null || mcap < cfg.minMarketCapYi * 1e8)) {
+          continue;
+        }
         if (!isLimitUp(chg, code)) continue;
         out.add(
           LimitupCandidate(

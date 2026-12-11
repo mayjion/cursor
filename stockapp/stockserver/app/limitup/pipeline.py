@@ -7,14 +7,12 @@ from typing import Any
 
 import httpx
 
-from app.collectors.limitup_pool import (
-    fetch_bars_for_code,
-    fetch_money_flow_map,
-    fetch_zt_pool_candidates,
-)
+from app.collectors.eastmoney_kline import fetch_daily_bars
+from app.collectors.limitup_pool import fetch_zt_pool_candidates
 from app.config import SETTINGS, load_yaml
 from app.db import store
-from app.limitup.rules import evaluate_limitup_bar, is_limit_up
+from app.limitup.rules import five_year_percentile, is_limit_up
+from app.value_screen.version import LIMITUP_VERSION, LIMITUP_MAX_PCT
 
 
 def board_cfg() -> dict[str, Any]:
@@ -69,8 +67,6 @@ async def run_limitup_board(*, force: bool = True) -> dict[str, Any]:
             return cached
 
     gap = float(cfg.get("request_gap_ms") or SETTINGS.get("request_gap_ms", 200)) / 1000.0
-    min_yi = float(cfg.get("min_market_cap_yi") or 100)
-    max_n = int(cfg.get("max_candidates") or 120)
 
     headers = {
         "User-Agent": "Mozilla/5.0 stockserver/0.3",
@@ -79,10 +75,10 @@ async def run_limitup_board(*, force: bool = True) -> dict[str, Any]:
     async with httpx.AsyncClient(headers=headers, timeout=30.0) as client:
         candidates = await fetch_zt_pool_candidates(
             client,
-            pagesize=int(cfg.get("zt_pool_pagesize") or 200),
-            min_market_cap_yi=min_yi,
+            pagesize=int(cfg.get("zt_pool_pagesize") or 500),
+            min_market_cap_yi=0,
+            exclude_bj=False,
         )
-        candidates = candidates[:max_n]
 
         focus: list[dict[str, Any]] = []
         watch: list[dict[str, Any]] = []
@@ -92,14 +88,11 @@ async def run_limitup_board(*, force: bool = True) -> dict[str, Any]:
         for i, cand in enumerate(candidates):
             code = str(cand["code"]).zfill(6)
             name = str(cand.get("name") or code)
-            mcap = float(cand.get("market_cap_yi") or 0)
+            if "ST" in name.upper():
+                continue
             try:
-                bars = await fetch_bars_for_code(client, code, limit=40)
+                bars = await fetch_daily_bars(client, code, limit=1400)
                 await asyncio.sleep(gap)
-                flows = await fetch_money_flow_map(client, code, limit=30)
-                await asyncio.sleep(gap)
-
-                # 优先用最近一根涨停K；兼容盘中/数据滞后
                 sig_idx: int | None = None
                 for j in range(len(bars) - 1, max(len(bars) - 6, -1), -1):
                     chg = float(bars[j].get("change_pct") or 0)
@@ -107,74 +100,50 @@ async def run_limitup_board(*, force: bool = True) -> dict[str, Any]:
                         sig_idx = j
                         break
                 if sig_idx is None:
-                    rejected.append(
-                        {
-                            "code": code,
-                            "name": name,
-                            "market_cap_yi": mcap,
-                            "reason": "近端K线无涨停",
-                            "signal_chg": cand.get("change_pct"),
-                        }
-                    )
-                    fail_reasons["近端K线无涨停"] = (
-                        fail_reasons.get("近端K线无涨停", 0) + 1
-                    )
+                    rejected.append({"code": code, "name": name, "reason": "近端K线无涨停"})
+                    fail_reasons["近端K线无涨停"] = fail_reasons.get("近端K线无涨停", 0) + 1
                     continue
-
-                ev = evaluate_limitup_bar(
-                    code=code,
-                    name=name,
-                    market_cap_yi=mcap,
-                    bars=bars,
-                    flows=flows,
-                    cfg=cfg,
-                    signal_index=sig_idx,
-                )
+                decision = five_year_percentile(bars, sig_idx)
                 row = {
-                    **ev.to_dict(),
+                    "code": code,
+                    "name": name,
+                    "signal_date": decision.get("signal_date"),
+                    "signal_chg": cand.get("change_pct"),
+                    "signal_close": decision.get("close"),
+                    "pct": decision.get("pct"),
+                    "bars": decision.get("bars"),
+                    "reason": decision.get("reason"),
+                    "rule_version": LIMITUP_VERSION,
                     "price": cand.get("price"),
                     "source": cand.get("source"),
+                    "pool": "low_percentile" if decision.get("ok") else None,
+                    "ok": bool(decision.get("ok")),
                 }
-                if ev.ok and ev.pool == "focus":
+                if decision.get("ok"):
                     focus.append(row)
-                elif ev.ok and ev.pool == "watch":
-                    watch.append(row)
                 else:
-                    rejected.append(
-                        {
-                            "code": code,
-                            "name": name,
-                            "market_cap_yi": mcap,
-                            "reason": ev.reason,
-                            "signal_chg": ev.signal_chg,
-                            "flow_to_mcap": ev.flow_to_mcap,
-                            "vol_ma_ratio": ev.vol_ma_ratio,
-                        }
-                    )
-                    fail_reasons[ev.reason] = fail_reasons.get(ev.reason, 0) + 1
+                    rejected.append(row)
+                    reason = str(decision.get("reason") or "未通过")
+                    fail_reasons[reason] = fail_reasons.get(reason, 0) + 1
             except Exception as exc:  # noqa: BLE001
-                rejected.append(
-                    {
-                        "code": code,
-                        "name": name,
-                        "market_cap_yi": mcap,
-                        "reason": f"fetch_error:{exc}",
-                    }
-                )
+                rejected.append({"code": code, "name": name, "reason": f"fetch_error:{exc}"})
                 fail_reasons["fetch_error"] = fail_reasons.get("fetch_error", 0) + 1
             if (i + 1) % 20 == 0:
                 await asyncio.sleep(0.3)
 
-    focus.sort(key=lambda r: float(r.get("score") or 0), reverse=True)
-    watch.sort(key=lambda r: float(r.get("score") or 0), reverse=True)
+    focus.sort(key=lambda r: float(r.get("pct") if r.get("pct") is not None else 999))
+    watch = []
 
     payload = {
         "updated_at": datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds"),
         "cfg": _cfg_public(cfg),
+        "rule_version": LIMITUP_VERSION,
+        "max_pct": LIMITUP_MAX_PCT,
         "stats": {
             "candidates": len(candidates),
             "focus_n": len(focus),
-            "watch_n": len(watch),
+            "watch_n": 0,
+            "low_percentile_n": len(focus),
             "rejected_n": len(rejected),
             "fail_reasons": fail_reasons,
         },

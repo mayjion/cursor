@@ -159,7 +159,7 @@ def _names(rows: list[dict], limit: int = 8) -> str:
 
 
 PICK_VERSION = "v1"
-PICK_GROUPS = ("可以买一半", "纯右侧", "短线右侧")
+PICK_GROUPS = ("可以买一半", "纯右侧", "短线右侧", "主力大涨")
 
 
 def _pick_line(row: dict) -> str | None:
@@ -173,7 +173,7 @@ def _pick_line(row: dict) -> str | None:
 def recommendation_text(day: str, month: str, groups: dict[str, list[dict]]) -> str:
     """每日推荐的固定正文。APP 只解析 STOCKAPP_PICKS 与 END_STOCKAPP_PICKS 之间的行。
 
-    组名固定为「可以买一半」「纯右侧」「短线右侧」，顺序不变，没有票也保留「组名: 0」。
+    前三组固定为「可以买一半」「纯右侧」「短线右侧」，顺序不变。第四组「主力大涨」接在后面。没有票也保留「组名: 0」。
     每只票一行：6 位代码、竖线、名称。同一组按代码排序。
     """
     lines = [
@@ -200,17 +200,41 @@ def recommendation_text(day: str, month: str, groups: dict[str, list[dict]]) -> 
     return "\n".join(lines)
 
 
+def combine_reports(*bodies: str) -> str:
+    """把个股、行业 ETF、前夜赛道拼成一封信。各段标记保留，免责声明只留在最后。"""
+    chunks: list[str] = []
+    for body in bodies:
+        text = body.strip()
+        if not text:
+            continue
+        lines = text.splitlines()
+        while lines and not lines[-1].strip():
+            lines.pop()
+        if lines and lines[-1].strip() == DISCLAIMER:
+            lines.pop()
+        while lines and not lines[-1].strip():
+            lines.pop()
+        chunks.append("\n".join(lines))
+    return "\n\n".join(chunks) + "\n\n" + DISCLAIMER
+
+
 def daily_report(
     day: str,
     month: str,
     confirmed: list[dict],
     pure: list[dict] | None = None,
     shorts: list[dict] | None = None,
+    surges: list[dict] | None = None,
 ) -> tuple[str, str]:
     body = recommendation_text(
         day,
         month,
-        {"可以买一半": confirmed, "纯右侧": pure or [], "短线右侧": shorts or []},
+        {
+            "可以买一半": confirmed,
+            "纯右侧": pure or [],
+            "短线右侧": shorts or [],
+            "主力大涨": surges or [],
+        },
     )
     return f"每日推荐 {day}", body
 
@@ -315,13 +339,17 @@ def test_message() -> tuple[str, str]:
 
 
 def html_document(cards: list[tuple[str, str]]) -> str:
-    if len(cards) == 1 and "STOCKAPP_PICKS" in cards[0][1]:
-        body = _picks_html(cards[0][1])
+    text = cards[0][1] if len(cards) == 1 else ""
+    markers = ("STOCKAPP_PICKS", "STOCKAPP_ETF", "STOCKAPP_EARLY", "STOCKAPP_VALUE")
+    machine = bool(text) and any(token in text for token in markers)
+    if machine:
+        body = _picks_html(text)
     else:
-        body = "".join(_card_html(title, text) for title, text in cards)
+        body = "".join(_card_html(title, card) for title, card in cards)
+    width = "1080px" if machine and any(token in text for token in markers[1:]) else "560px"
     return (
         "<!DOCTYPE html><html><body style=\"margin:0;padding:0;background:#f5f5f4;\">"
-        "<div style=\"max-width:560px;margin:0 auto;padding:20px 14px 28px;"
+        f"<div style=\"max-width:{width};margin:0 auto;padding:20px 14px 28px;"
         "font-family:-apple-system,'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif;"
         "color:#1c1917;\">"
         f"{body}"

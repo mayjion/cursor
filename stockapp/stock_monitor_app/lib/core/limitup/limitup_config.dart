@@ -2,7 +2,7 @@
 class LimitupConfig {
   const LimitupConfig();
 
-  final double minMarketCapYi = 100;
+  final double minMarketCapYi = 0;
   final bool excludeSt = true;
   final bool excludeBj = true;
   final int flowWindow = 10;

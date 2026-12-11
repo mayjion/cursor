@@ -201,8 +201,7 @@ class _BoardBody extends StatelessWidget {
                 const SizedBox(height: 6),
                 Text(
                   '市值>${cfg['min_market_cap_yi'] ?? 100}亿 · '
-                  '观察池主力/市值≥${_pct(cfg['watch_flow_to_mcap'], 0.5)} · '
-                  '重点池≥${_pct(cfg['focus_flow_to_mcap'], 0.8)}'
+                  '只推近 5 年收盘分位 ≤ 20% 的涨停'
                   '${volBand ? ' 且放量${vmin.toStringAsFixed(1)}~${vmax.toStringAsFixed(1)}' : ''}'
                   '${updated.isEmpty ? '\n尚未筛选，点右上角刷新后在后台运行' : '\n更新 $updated'}',
                   style: Theme.of(context)
@@ -225,23 +224,14 @@ class _BoardBody extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 12),
-        _sectionTitle(context, '重点池', focus.length),
+        _sectionTitle(context, '低分位涨停', focus.length),
         if (focus.isEmpty)
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 8),
-            child: Text(empty && local ? '暂无结果。点刷新后后台筛选，完成才更新。' : '暂无重点池标的'),
+            child: Text(empty && local ? '暂无结果。点刷新后后台筛选，完成才更新。' : '今日没有近 5 年低分位涨停'),
           )
         else
           ...focus.map((r) => _tile(context, r, focusPool: true, local: local)),
-        const SizedBox(height: 16),
-        _sectionTitle(context, '观察池', watch.length),
-        if (watch.isEmpty)
-          const Padding(
-            padding: EdgeInsets.symmetric(vertical: 8),
-            child: Text('暂无观察池标的'),
-          )
-        else
-          ...watch.map((r) => _tile(context, r, focusPool: false, local: local)),
       ],
     );
 

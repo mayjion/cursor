@@ -1,12 +1,13 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 
 from app.services import dashboard as dash
 from app.services import limitup_board as limitup_svc
-from app.services import stock_screen as stock_svc
+from app.value_screen.pipeline import run_value_screen
 
 logger = logging.getLogger("stockserver.jobs")
 _scheduler: AsyncIOScheduler | None = None
@@ -20,16 +21,12 @@ async def _daily_collect() -> None:
         logger.exception("daily collect failed")
 
 
-async def _daily_stock_screen() -> None:
+async def _daily_value_screen() -> None:
     try:
-        result = await stock_svc.ensure_pool(force=True)
-        logger.info(
-            "stock screen done: pool=%s stats=%s",
-            len(result.get("pool") or []),
-            result.get("stats"),
-        )
+        result = await asyncio.to_thread(run_value_screen)
+        logger.info("value screen done: %s", result.get("notice"))
     except Exception:  # noqa: BLE001
-        logger.exception("stock screen failed")
+        logger.exception("value screen failed")
 
 
 async def _daily_limitup_board() -> None:
@@ -54,8 +51,8 @@ def start_scheduler() -> AsyncIOScheduler:
     sched.add_job(_daily_collect, "cron", hour=16, minute=10, id="daily_collect")
     # 盘中轻量：仅刷新行情+重算（有缓存日K时）
     sched.add_job(_daily_collect, "cron", hour=11, minute=35, id="midday_collect")
-    # A股初选推荐池（收盘后）
-    sched.add_job(_daily_stock_screen, "cron", hour=16, minute=30, id="daily_stock_screen")
+    # 价值筛选：每个自然日 0 点开始，价格用最近一个已收盘交易日
+    sched.add_job(_daily_value_screen, "cron", hour=0, minute=0, id="daily_value_screen")
     # 涨停观察榜（收盘后）
     sched.add_job(_daily_limitup_board, "cron", hour=16, minute=40, id="daily_limitup_board")
     sched.start()

@@ -823,6 +823,16 @@ def mark_sent(ids: list[int], sent_json: str) -> None:
         )
 
 
+def mark_unsent(ids: list[int]) -> None:
+    if not ids:
+        return
+    with connect() as conn:
+        conn.executemany(
+            "UPDATE notifications SET sent_at=NULL, sent_json=NULL WHERE id=?",
+            [(item,) for item in ids],
+        )
+
+
 def list_notifications(limit: int = 40) -> list[dict[str, Any]]:
     with connect() as conn:
         return _all(conn, "SELECT * FROM notifications ORDER BY id DESC LIMIT ?", (limit,))

@@ -64,7 +64,13 @@ class _RecommendationsScreenState extends ConsumerState<RecommendationsScreen> {
       final sourceText = sources is List && sources.isNotEmpty
           ? sources.join('+')
           : null;
+      final bucket = '${row['bucket'] ?? ''}';
+      final template = '${row['template'] ?? row['industry'] ?? ''}';
+      final yieldPct = (row['yield_pct'] as num?)?.toDouble();
       final reasons = <String>[
+        if (bucket.isNotEmpty) bucket,
+        if (template.isNotEmpty) template,
+        if (yieldPct != null) '收益率 ${yieldPct.toStringAsFixed(1)}%',
         if (valScore != null) '综合估值 ${valScore.toStringAsFixed(0)}',
         if (pe != null) 'PE ${pe.toStringAsFixed(1)}',
         if (pct != null) '价格分位 ${(pct * 100).toStringAsFixed(0)}%',

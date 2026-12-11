@@ -568,6 +568,86 @@ class TencentSource:
         return found
 
 
+_FLOW_URLS = [
+    "https://push2his.eastmoney.com/api/qt/stock/fflow/daykline/get",
+    "https://push2delay.eastmoney.com/api/qt/stock/fflow/daykline/get",
+]
+_SINA_FLOW = "https://vip.stock.finance.sina.com.cn/quotes_service/api/json_v2.php/MoneyFlow.ssl_qsfx_zjlrqs"
+
+
+def _sina_symbol(code: str) -> str:
+    return bs_code(code).replace(".", "")
+
+
+def _flow_from_eastmoney(client: httpx.Client, code: str, day: str) -> dict[str, float | str] | None:
+    params = {
+        "lmt": "8",
+        "klt": "101",
+        "secid": secid(code),
+        "fields1": "f1,f2,f3,f7",
+        "fields2": "f51,f52,f53,f54,f55,f56,f57,f58,f59,f60,f61,f62,f63",
+    }
+    for url in _FLOW_URLS:
+        try:
+            resp = client.get(url, params=params)
+            resp.raise_for_status()
+            lines = ((resp.json().get("data") or {}).get("klines")) or []
+        except Exception:  # noqa: BLE001
+            continue
+        for line in lines:
+            parts = str(line).split(",")
+            if len(parts) < 7 or parts[0][:10] != day:
+                continue
+            return {"date": day, "flow_yi": float(parts[1]) / 1e8, "flow_ratio": float(parts[6]) / 100.0}
+    return None
+
+
+def _flow_from_sina(client: httpx.Client, code: str, day: str) -> dict[str, float | str] | None:
+    try:
+        resp = client.get(
+            _SINA_FLOW,
+            params={"page": "1", "num": "8", "sort": "opendate", "asc": "0", "daima": _sina_symbol(code)},
+            headers={"Referer": "https://vip.stock.finance.sina.com.cn/"},
+        )
+        resp.raise_for_status()
+        rows = resp.json()
+    except Exception:  # noqa: BLE001
+        return None
+    if not isinstance(rows, list):
+        return None
+    for row in rows:
+        if not isinstance(row, dict) or str(row.get("opendate") or "")[:10] != day:
+            continue
+        try:
+            # r0_net 是超大单净流入，项目里把它当作主力近似。r0_ratio 已是小数。
+            return {
+                "date": day,
+                "flow_yi": float(row["r0_net"]) / 1e8,
+                "flow_ratio": float(row["r0_ratio"]),
+            }
+        except (TypeError, ValueError, KeyError):
+            return None
+    return None
+
+
+def fetch_main_flows(codes: list[str], day: str) -> dict[str, dict[str, float | str]]:
+    """取指定交易日的主力净流入。东财失败时用新浪超大单。"""
+    found: dict[str, dict[str, float | str]] = {}
+    if not codes or not day:
+        return found
+    with httpx.Client(headers=_HEADERS, timeout=20.0, follow_redirects=True) as client:
+        for index, code in enumerate(codes):
+            if index:
+                time.sleep(0.12)
+            row = _flow_from_eastmoney(client, code, day) or _flow_from_sina(client, code, day)
+            if row is not None:
+                found[code] = row
+    missing = [code for code in codes if code not in found]
+    if missing:
+        log.warning("主力净流入缺 %s/%s", len(missing), len(codes))
+    return found
+
+
 def fetch_market_caps(extra_codes: list[str] | None = None) -> dict[str, float]:
     """先用东财全市场总市值，缺的再用腾讯行情补。单位统一成亿元。"""
     caps: dict[str, float] = {}

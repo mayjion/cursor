@@ -33,7 +33,7 @@
 
 <section>
   <h2>本月信号</h2>
-  <p class="muted">邮件只推最近一个完整月里、收盘高于上月、离近 12 个月最低收盘不超过 20%、36 个月分位不超过 50%、并且零轴下刚金叉或即将金叉的股票。总市值低于 50 亿的不推送。同一只股票 12 个月内只提醒一次。</p>
+  <p class="muted">邮件里的「可以买一半」只推最近一个完整月里、收盘高于上月、离近 12 个月最低收盘不超过 20%、36 个月分位不超过 50%、并且零轴下刚金叉的股票。「主力大涨」另看当日涨幅至少 7%，且超大单净流入占成交额至少 20%、达到总市值的 1%。总市值低于 50 亿的不推送。</p>
   <p class="muted">已确认 {{ signals|selectattr("status", "equalto", "confirmed")|list|length }} 条，待开盘确认 {{ signals|selectattr("status", "equalto", "awaiting_entry")|list|length }} 条，分位未达标 {{ rejected }} 条。</p>
   <div class="table-wrap">
     <table>

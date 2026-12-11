@@ -9,6 +9,8 @@ def is_limit_up(chg: float, code: str) -> bool:
     c = str(code).zfill(6)
     if c.startswith(("300", "301", "688", "689")):
         return chg >= 19.5
+    if c.startswith(("4", "8", "92")):
+        return chg >= 29.5
     return chg >= 9.7
 
 
@@ -34,6 +36,64 @@ def pullback_limit_price(cfg: dict[str, Any], signal_close: float | None) -> flo
         disc_f = float(cfg.get("entry_pullback_disc") or 0.0)
         return round(signal_close * (1.0 + disc_f), 4)
     return round(signal_close, 4)
+
+
+def five_year_percentile(bars: list[dict[str, Any]], signal_index: int) -> dict[str, Any]:
+    """涨停日收盘在此前 5 个自然年日收盘中的分位。数据不够则 ok 为 False。"""
+    from datetime import date
+
+    if signal_index < 0 or signal_index >= len(bars):
+        return {"ok": False, "reason": "信号日索引无效", "pct": None, "bars": 0}
+    sig = bars[signal_index]
+    raw_day = str(sig.get("trade_date") or sig.get("date") or "")[:10]
+    close = _f(sig.get("close"))
+    try:
+        end = date.fromisoformat(raw_day)
+    except ValueError:
+        return {"ok": False, "reason": "涨停日无法解析", "pct": None, "bars": 0}
+    if close is None or close <= 0:
+        return {"ok": False, "reason": "涨停价无效", "pct": None, "bars": 0}
+    month = end.month - 11
+    year = end.year - 4
+    if month <= 0:
+        month += 12
+        year -= 1
+    earliest = date(year, month, min(end.day, 28))
+    window_start = date(end.year - 5, end.month, min(end.day, 28))
+    closes: list[float] = []
+    first: date | None = None
+    for bar in bars[:signal_index]:
+        raw = str(bar.get("trade_date") or bar.get("date") or "")[:10]
+        try:
+            day = date.fromisoformat(raw)
+        except ValueError:
+            continue
+        if day < window_start or day >= end:
+            continue
+        price = _f(bar.get("close"))
+        if price is None or price <= 0:
+            continue
+        closes.append(price)
+        if first is None or day < first:
+            first = day
+    if first is None or first > earliest or len(closes) < 900:
+        return {
+            "ok": False,
+            "reason": "近 5 年收盘不足",
+            "pct": None,
+            "bars": len(closes),
+            "close": close,
+            "signal_date": raw_day,
+        }
+    pct = sum(item <= close for item in closes) / len(closes) * 100.0
+    return {
+        "ok": pct <= 20.0 + 1e-8,
+        "reason": "ok" if pct <= 20.0 + 1e-8 else f"分位{pct:.1f}%>20%",
+        "pct": round(pct, 2),
+        "bars": len(closes),
+        "close": round(close, 4),
+        "signal_date": raw_day,
+    }
 
 
 def build_entry_hint(cfg: dict[str, Any], *, signal_close: float | None = None) -> str:
