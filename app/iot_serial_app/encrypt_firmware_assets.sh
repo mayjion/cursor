@@ -68,7 +68,7 @@ with open("$DART_DEFINES", "w", encoding="utf-8") as f:
     json.dump(out, f, ensure_ascii=False, indent=2)
     f.write("\n")
 PY
-  echo "==> 已写入 $DART_DEFINES（flutter run --dart-define-from-file=dart_defines.json）"
+  echo "==> 已写入 ${DART_DEFINES}（flutter run --dart-define-from-file=dart_defines.json）"
   if [[ -n "$gitee_token" ]]; then
     echo "    含 FIRMWARE_GITEE_TOKEN（私有 Gitee OTA）"
   else
@@ -163,7 +163,15 @@ export FIRMWARE_AES_KEY_HEX="$KEY_HEX"
 if $do_encrypt; then
   if has_plain_bins; then
     echo "==> 加密固件 (密钥: $KEY_FILE)"
-    dart run tool/encrypt_firmware.dart "${extra_args[@]}" "${pass_through[@]}"
+    # bash 3.2 + set -u：空数组 "${arr[@]}" 会报 unbound variable
+    enc_cmd=(dart run tool/encrypt_firmware.dart)
+    if ((${#extra_args[@]})); then
+      enc_cmd+=("${extra_args[@]}")
+    fi
+    if ((${#pass_through[@]})); then
+      enc_cmd+=("${pass_through[@]}")
+    fi
+    "${enc_cmd[@]}"
     echo "==> catalog assetPath 切换为 .bin.enc"
     dart run tool/patch_catalog_asset_ext.dart enc
   else

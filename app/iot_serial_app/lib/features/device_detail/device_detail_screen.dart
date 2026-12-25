@@ -351,6 +351,7 @@ class _DeviceDetailScreenState extends ConsumerState<DeviceDetailScreen> {
   Widget _buildPanelByDeviceType(BuildContext context, WidgetRef ref, String deviceType) {
     switch (deviceType) {
       case 'FUN-UART-C3':
+      case 'FUN-UART-C3-AT':
       case 'FUN-UART': // 旧固件存盘兼容
         return const SerialToolPanel();
       default:

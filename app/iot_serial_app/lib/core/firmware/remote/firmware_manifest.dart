@@ -72,13 +72,21 @@ class FirmwareManifest {
   }
 
   FirmwareManifestEntry? findForProduct(String productId) {
+    return _findForProduct(productId, allowSibling: true);
+  }
+
+  FirmwareManifestEntry? _findForProduct(String productId, {required bool allowSibling}) {
     final target = productId.trim();
     for (final e in firmwares) {
       if (e.productId == target) return e;
     }
+    if (!allowSibling) return null;
     if (target == 'FUN-UART') {
-      return findForProduct('FUN-UART-C3');
+      return _findForProduct('FUN-UART-C3', allowSibling: true);
     }
-    return null;
+    if (target.endsWith('-AT')) {
+      return _findForProduct(target.substring(0, target.length - 3), allowSibling: false);
+    }
+    return _findForProduct('$target-AT', allowSibling: false);
   }
 }
