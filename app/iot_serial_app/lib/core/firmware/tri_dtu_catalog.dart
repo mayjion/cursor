@@ -21,6 +21,16 @@ const List<FirmwareCatalogEntry> kTriDtuCatalog = [
     targetChip: FirmwareTargetChip.esp32s3,
   ),
   FirmwareCatalogEntry(
+    productId: 'FL-TRI-S3-MULTI-N4',
+    assetPath: 'assets/firmware/FL-TRI-S3-MULTI-N4.bin.enc',
+    otaUploadFilename: 'FL-TRI-S3-MULTI-N4.bin',
+    titleZh: 'FL-TRI-S3 多灯（4MB / N4）',
+    titleEn: 'FL-TRI-S3 Multi-LED (4MB / N4)',
+    descriptionZh: _triDtuZh,
+    descriptionEn: _triDtuEn,
+    targetChip: FirmwareTargetChip.esp32s3,
+  ),
+  FirmwareCatalogEntry(
     productId: 'FL-TRI-S3-N16R8',
     assetPath: 'assets/firmware/FL-TRI-S3-N16R8.bin.enc',
     otaUploadFilename: 'FL-TRI-S3-N16R8.bin',
@@ -35,14 +45,21 @@ const List<FirmwareCatalogEntry> kTriDtuCatalog = [
 enum TriDtuFlashVariant { n4, n16r8 }
 
 bool isTriDtuProduct(String product) {
-  final p = product.trim().toUpperCase();
-  return p == 'FL-TRI-S3-N4' || p == 'FL-TRI-S3-N16R8';
+  return triDtuFlashVariant(product) != null;
+}
+
+bool triDtuIsMultiLed(String product) {
+  return product.trim().toUpperCase().contains('MULTI');
 }
 
 TriDtuFlashVariant? triDtuFlashVariant(String product) {
   final p = product.trim().toUpperCase();
-  if (p == 'FL-TRI-S3-N4') return TriDtuFlashVariant.n4;
-  if (p == 'FL-TRI-S3-N16R8') return TriDtuFlashVariant.n16r8;
+  if (p == 'FL-TRI-S3-N4' || p == 'FL-TRI-S3-MULTI-N4') {
+    return TriDtuFlashVariant.n4;
+  }
+  if (p == 'FL-TRI-S3-N16R8' || p == 'FL-TRI-S3-MULTI-N16R8') {
+    return TriDtuFlashVariant.n16r8;
+  }
   return null;
 }
 
@@ -61,6 +78,9 @@ List<FirmwareCatalogEntry> triDtuCatalogEntriesForDevice(String product) {
 
 bool catalogEntryMatchesTriDtuDevice(FirmwareCatalogEntry entry, String deviceProduct) {
   if (catalogEntryMatchesDeviceProduct(entry, deviceProduct)) return true;
+  if (triDtuIsMultiLed(entry.productId) != triDtuIsMultiLed(deviceProduct)) {
+    return false;
+  }
   final dv = triDtuFlashVariant(deviceProduct);
   final ev = triDtuFlashVariant(entry.productId);
   return dv != null && dv == ev;

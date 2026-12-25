@@ -33,7 +33,10 @@ class ApDeviceInfo {
 
   bool get isTriDtu {
     final p = product.trim().toUpperCase();
-    return p == 'FL-TRI-S3-N4' || p == 'FL-TRI-S3-N16R8';
+    return p == 'FL-TRI-S3-N4' ||
+        p == 'FL-TRI-S3-MULTI-N4' ||
+        p == 'FL-TRI-S3-N16R8' ||
+        p == 'FL-TRI-S3-MULTI-N16R8';
   }
 }
 

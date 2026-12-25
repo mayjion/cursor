@@ -13,6 +13,7 @@ const List<String> kRequiredFirmwareEncAssets = [
   'assets/firmware/PYFLASHER_V4.bin.enc',
   'assets/firmware/PYFLASHER_V16.bin.enc',
   'assets/firmware/FL-TRI-S3-N4.bin.enc',
+  'assets/firmware/FL-TRI-S3-MULTI-N4.bin.enc',
   'assets/firmware/FL-TRI-S3-N16R8.bin.enc',
 ];
 
@@ -31,5 +32,6 @@ const List<String> kRequiredFirmwarePlainAssets = [
   'assets/firmware/PYFLASHER_V4.bin',
   'assets/firmware/PYFLASHER_V16.bin',
   'assets/firmware/FL-TRI-S3-N4.bin',
+  'assets/firmware/FL-TRI-S3-MULTI-N4.bin',
   'assets/firmware/FL-TRI-S3-N16R8.bin',
 ];
